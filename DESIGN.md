@@ -72,4 +72,4 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 - 界面测试会启动无头 Chrome，不要和截图同时跑，否则可能超时。单独跑约 13 秒。
 - 临时脚本和截图不要放在本目录：开发模式下会触发热重载，从本地文件夹安装时会一起复制进去。
 - 同时启用本地版和仓库版会互相替换按钮，只启用一个。
-- 发布：改 `orca-plugin.json` 的 `version` 和 `CHANGELOG.md` → 测试 → 提交 → 推送同名标签 `vX.Y.Z`。`orca plugin install` 和自动更新都认最新的标签，发过的标签不要移动。
+- 发布：改 `orca-plugin.json` 的 `version` 和 `CHANGELOG.md` → 测试 → 提交 → 推送同名标签 `vX.Y.Z`。`orca plugin install` 默认装最新的标签；发过的标签不要移动。
