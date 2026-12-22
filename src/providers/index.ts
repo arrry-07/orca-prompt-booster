@@ -1,5 +1,6 @@
 import type { Effort, ModelOption, ModelRef, Source, SourceKind } from '../protocol.ts'
 import type { StoredSource } from '../settings.ts'
+import { t } from '../i18n.ts'
 import { callCliCompletion, findCliBinary, listCliModels, type CliKind } from './cli.ts'
 import { callHttpCompletion, listHttpModels } from './http.ts'
 import { listMagpieModels, probeMagpie } from './magpie.ts'
@@ -187,11 +188,11 @@ export async function testSourceModel(
       fetcher
     )
     const ms = Date.now() - start
-    const tokenText = out.tokens !== null ? `，消耗 ${out.tokens} token` : ''
-    return { ok: true, ms, message: `连接成功（${ms} ms${tokenText}）。` }
+    const tokenText = out.tokens !== null ? t(`，消耗 ${out.tokens} token`, `, ${out.tokens} tokens`) : ''
+    return { ok: true, ms, message: t(`连接成功（${ms} ms${tokenText}）。`, `Connected (${ms} ms${tokenText}).`) }
   } catch (err) {
     const ms = Date.now() - start
-    const message = err instanceof ProviderError ? err.message : '连接失败，请检查设置。'
+    const message = err instanceof ProviderError ? err.message : t('连接失败，请检查设置。', 'The connection failed. Check the settings.')
     return { ok: false, ms, message }
   }
 }

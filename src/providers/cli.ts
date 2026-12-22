@@ -6,11 +6,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { t } from '../i18n.ts'
 import {
   CLI_TIMEOUT_MS,
   LIST_MODELS_TIMEOUT_MS,
-  MODEL_UNAVAILABLE_MESSAGE,
   modelUnavailable,
+  modelUnavailableMessage,
   ProviderError,
   sanitizeProviderText,
   type CompletionInput,
@@ -74,7 +75,7 @@ function runProcess(options: {
 }): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
   return new Promise((resolvePromise, reject) => {
     if (options.signal?.aborted) {
-      reject(new ProviderError('cancelled', '已取消增强。'))
+      reject(new ProviderError('cancelled', t('已取消增强。', 'Cancelled.')))
       return
     }
     let settled = false
@@ -109,13 +110,13 @@ function runProcess(options: {
 
     const onAbort = () => {
       killChild()
-      finish(() => reject(new ProviderError('cancelled', '已取消增强。')))
+      finish(() => reject(new ProviderError('cancelled', t('已取消增强。', 'Cancelled.'))))
     }
 
     const timer = setTimeout(() => {
       timedOut = true
       killChild()
-      finish(() => reject(new ProviderError('timeout', '本机 CLI 执行超时，请稍后重试或改用 HTTP 模型。')))
+      finish(() => reject(new ProviderError('timeout', t('本机 CLI 执行超时，请稍后重试或改用 HTTP 模型。', 'The local CLI took too long. Try again later or use an HTTP model.'))))
     }, options.timeoutMs)
 
     options.signal?.addEventListener('abort', onAbort, { once: true })
@@ -129,7 +130,7 @@ function runProcess(options: {
       if (stderr.length < 100_000) stderr += chunk
     })
     child.on('error', (err) => {
-      finish(() => reject(new ProviderError('network', `无法启动本机 CLI：${sanitizeProviderText(err.message)}`)))
+      finish(() => reject(new ProviderError('network', t(`无法启动本机 CLI：${sanitizeProviderText(err.message)}`, `The local CLI could not start: ${sanitizeProviderText(err.message)}`))))
     })
     child.on('close', (exitCode) => {
       if (timedOut) return
@@ -145,17 +146,17 @@ function runProcess(options: {
 
 export function classifyCliFailure(text: string): ProviderError {
   const clean = sanitizeProviderText(text)
-  if (modelUnavailable(clean)) return new ProviderError('unknown', MODEL_UNAVAILABLE_MESSAGE)
+  if (modelUnavailable(clean)) return new ProviderError('unknown', modelUnavailableMessage())
   if (/not logged in|unauthorized|authentication|invalid.*key|401|403|login required/i.test(clean)) {
-    return new ProviderError('auth', '本机 CLI 未登录或鉴权失败，请先在终端完成登录。')
+    return new ProviderError('auth', t('本机 CLI 未登录或鉴权失败，请先在终端完成登录。', 'The local CLI is not signed in. Sign in from a terminal first.'))
   }
   if (/quota|balance|limit exceeded|insufficient|credit/i.test(clean)) {
-    return new ProviderError('quota', '本机 CLI 额度不足，请切换模型或稍后再试。')
+    return new ProviderError('quota', t('本机 CLI 额度不足，请切换模型或稍后再试。', 'The local CLI is out of quota. Switch models or try again later.'))
   }
   if (/rate[_ ]?limit|429|too many requests/i.test(clean)) {
-    return new ProviderError('rate-limit', '本机 CLI 请求过于频繁被限流，请稍后再试。')
+    return new ProviderError('rate-limit', t('本机 CLI 请求过于频繁被限流，请稍后再试。', 'The local CLI is rate-limited. Try again later.'))
   }
-  return new ProviderError('unknown', clean ? `本机 CLI 执行失败：${clean}` : '本机 CLI 执行失败。')
+  return new ProviderError('unknown', clean ? t(`本机 CLI 执行失败：${clean}`, `The local CLI failed: ${clean}`) : t('本机 CLI 执行失败。', 'The local CLI failed.'))
 }
 
 function sumTokens(obj: unknown): number | null {
@@ -180,7 +181,7 @@ function parseClaudeJson(stdout: string, stderr: string, exitCode: number | null
   }
   if (!parsed) {
     if (exitCode !== 0) throw classifyCliFailure(stderr || trimmed)
-    if (!trimmed) throw new ProviderError('empty', 'Claude CLI 返回了空内容。')
+    if (!trimmed) throw new ProviderError('empty', t('Claude CLI 返回了空内容。', 'The Claude CLI returned nothing.'))
     return { text: trimmed, finishReason: '', tokens: null }
   }
   if (parsed.is_error === true || (exitCode !== 0 && typeof parsed.result !== 'string')) {
@@ -188,7 +189,7 @@ function parseClaudeJson(stdout: string, stderr: string, exitCode: number | null
     throw classifyCliFailure(msg)
   }
   const text = typeof parsed.result === 'string' ? parsed.result : ''
-  if (!text.trim()) throw new ProviderError('empty', 'Claude CLI 返回了空内容。')
+  if (!text.trim()) throw new ProviderError('empty', t('Claude CLI 返回了空内容。', 'The Claude CLI returned nothing.'))
   return {
     text,
     finishReason: typeof parsed.stop_reason === 'string' ? parsed.stop_reason : '',
@@ -201,10 +202,10 @@ function parseCodexOutput(lastMessage: string, stdout: string, stderr: string, e
   let eventText = ''
   let eventError = ''
   for (const line of stdout.split(/\r?\n/)) {
-    const t = line.trim()
-    if (!t.startsWith('{')) continue
+    const json = line.trim()
+    if (!json.startsWith('{')) continue
     try {
-      const evt = JSON.parse(t) as Record<string, unknown>
+      const evt = JSON.parse(json) as Record<string, unknown>
       if (evt.type === 'turn.completed' && evt.usage) {
         const parsedTokens = sumTokens(evt.usage)
         if (parsedTokens !== null) tokens = (tokens ?? 0) + parsedTokens
@@ -223,7 +224,7 @@ function parseCodexOutput(lastMessage: string, stdout: string, stderr: string, e
   }
   const text = lastMessage.trim() || eventText.trim()
   if (exitCode !== 0 && !text) throw classifyCliFailure(eventError || stderr || stdout)
-  if (!text) throw new ProviderError('empty', 'Codex CLI 返回了空内容。')
+  if (!text) throw new ProviderError('empty', t('Codex CLI 返回了空内容。', 'The Codex CLI returned nothing.'))
   return { text, finishReason: '', tokens }
 }
 
@@ -266,7 +267,7 @@ function parseAgyOutput(stdout: string, stderr: string, exitCode: number | null)
   }
   if (!parsed) {
     if (exitCode !== 0) throw classifyCliFailure(stderr || trimmed)
-    if (!trimmed) throw new ProviderError('empty', 'Antigravity CLI 返回了空内容。')
+    if (!trimmed) throw new ProviderError('empty', t('Antigravity CLI 返回了空内容。', 'The Antigravity CLI returned nothing.'))
     return { text: trimmed, finishReason: '', tokens: null }
   }
   if (parsed.is_error === true || parsed.status === 'ERROR' || parsed.error) {
@@ -279,7 +280,7 @@ function parseAgyOutput(stdout: string, stderr: string, exitCode: number | null)
     .find((v): v is string => typeof v === 'string' && v.trim().length > 0) ?? ''
   if (!text.trim()) {
     if (exitCode !== 0) throw classifyCliFailure(stderr || trimmed)
-    throw new ProviderError('empty', 'Antigravity CLI 返回了空内容。')
+    throw new ProviderError('empty', t('Antigravity CLI 返回了空内容。', 'The Antigravity CLI returned nothing.'))
   }
   const finishReason = typeof parsed.stop_reason === 'string'
     ? parsed.stop_reason
@@ -299,7 +300,7 @@ export async function callCliCompletion(options: {
 }): Promise<CompletionOutput> {
   const binary = options.binaryPath ?? (await findCliBinary(options.kind))
   if (!binary) {
-    throw new ProviderError('network', `未在本机找到 ${binaryName(options.kind)} 命令。`)
+    throw new ProviderError('network', t(`未在本机找到 ${binaryName(options.kind)} 命令。`, `The ${binaryName(options.kind)} command was not found on this computer.`))
   }
   const tempDir = await mkdtemp(join(tmpdir(), 'pb-cli-'))
   try {
@@ -389,7 +390,7 @@ export async function listCliModels(kind: CliKind, signal?: AbortSignal): Promis
   if (kind === 'cli-codex') return { models: ['default', ...(await codexModels())] }
 
   const binary = await findCliBinary('cli-agy')
-  if (!binary) return { models: [], error: '未在本机找到 agy 命令。' }
+  if (!binary) return { models: [], error: t('未在本机找到 agy 命令。', 'The agy command was not found on this computer.') }
   try {
     const res = await execFileAsync(binary, ['models'], {
       windowsHide: true,
@@ -406,6 +407,6 @@ export async function listCliModels(kind: CliKind, signal?: AbortSignal): Promis
     return { models: [...new Set(models)] }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { models: [], error: `读取 agy 模型列表失败：${sanitizeProviderText(msg)}` }
+    return { models: [], error: t(`读取 agy 模型列表失败：${sanitizeProviderText(msg)}`, `The agy model list could not be read: ${sanitizeProviderText(msg)}`) }
   }
 }

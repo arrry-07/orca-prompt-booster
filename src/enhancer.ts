@@ -9,6 +9,7 @@ import {
   type Question,
   type Settings
 } from './protocol.ts'
+import { t } from './i18n.ts'
 import { systemPrompt } from './prompt.ts'
 import {
   collectProjectContext,
@@ -197,36 +198,36 @@ export function parseEnhancementResponse(options: {
     return {
       status: 'error',
       code: 'truncated',
-      message: '模型输出被截断了，请缩短草稿或调低思考强度后重试。'
+      message: t('模型输出被截断了，请缩短草稿或调低思考强度后重试。', 'The answer was cut off. Shorten the draft or lower the reasoning effort, then try again.')
     }
   }
 
   const stripped = stripReasoning(options.rawText)
   if (!stripped) {
-    return { status: 'error', code: 'empty', message: '模型返回了空内容，请重试或换一个模型。' }
+    return { status: 'error', code: 'empty', message: t('模型返回了空内容，请重试或换一个模型。', 'The model returned nothing. Try again or pick another model.') }
   }
 
   const parsed = extractJsonObject(stripped)
   if (parsed && (parsed.status === 'ok' || parsed.status === 'ask')) {
     if (parsed.status === 'ask') {
       if (!options.mayAsk) {
-        return { status: 'error', code: 'empty', message: '模型没有按要求直接改写，请重试。' }
+        return { status: 'error', code: 'empty', message: t('模型没有按要求直接改写，请重试。', 'The model asked again instead of rewriting. Try again.') }
       }
       const questions = parseQuestions(parsed.questions)
       if (!questions) {
-        return { status: 'error', code: 'empty', message: '模型返回了无效的追问格式，请重试。' }
+        return { status: 'error', code: 'empty', message: t('模型返回了无效的追问格式，请重试。', 'The model’s questions could not be read. Try again.') }
       }
       return { status: 'ask', questions }
     }
     const prompt = typeof parsed.prompt === 'string' ? cleanPlainPrompt(parsed.prompt, options.originalDraft) : ''
     if (!prompt) {
-      return { status: 'error', code: 'empty', message: '模型返回了空提示词，请重试。' }
+      return { status: 'error', code: 'empty', message: t('模型返回了空提示词，请重试。', 'The model returned an empty prompt. Try again.') }
     }
     if (isRefusal(prompt)) {
-      return { status: 'error', code: 'refused', message: '模型拒绝了这次改写，请换一个说法或模型。' }
+      return { status: 'error', code: 'refused', message: t('模型拒绝了这次改写，请换一个说法或模型。', 'The model refused this rewrite. Rephrase the draft or pick another model.') }
     }
     if (!validatePlaceholders(prompt, options.placeholders)) {
-      return { status: 'error', code: 'placeholders', message: '改写结果丢失或重复了图片/引用占位符，原草稿未改动。' }
+      return { status: 'error', code: 'placeholders', message: t('改写结果丢失或重复了图片/引用占位符，原草稿未改动。', 'The rewrite lost or repeated an image or reference. Your draft is unchanged.') }
     }
     return { status: 'ok', prompt, model: options.model, tokens: options.tokens, usedFallback: options.usedFallback }
   }
@@ -234,16 +235,16 @@ export function parseEnhancementResponse(options: {
   // Fallback for models that answered with plain text instead of JSON.
   const trimmedPlain = cleanPlainPrompt(stripped, options.originalDraft)
   if (!trimmedPlain) {
-    return { status: 'error', code: 'empty', message: '模型返回了空内容，请重试。' }
+    return { status: 'error', code: 'empty', message: t('模型返回了空内容，请重试。', 'The model returned nothing. Try again.') }
   }
   if (isRefusal(trimmedPlain)) {
-    return { status: 'error', code: 'refused', message: '模型拒绝了这次改写，请换一个说法或模型。' }
+    return { status: 'error', code: 'refused', message: t('模型拒绝了这次改写，请换一个说法或模型。', 'The model refused this rewrite. Rephrase the draft or pick another model.') }
   }
   if (trimmedPlain.startsWith('{') && /"status"\s*:/.test(trimmedPlain)) {
-    return { status: 'error', code: 'truncated', message: '模型回复格式不完整（可能被截断），请重试。' }
+    return { status: 'error', code: 'truncated', message: t('模型回复格式不完整（可能被截断），请重试。', 'The answer looks incomplete, probably cut off. Try again.') }
   }
   if (!validatePlaceholders(trimmedPlain, options.placeholders)) {
-    return { status: 'error', code: 'placeholders', message: '改写结果丢失或重复了图片/引用占位符，原草稿未改动。' }
+    return { status: 'error', code: 'placeholders', message: t('改写结果丢失或重复了图片/引用占位符，原草稿未改动。', 'The rewrite lost or repeated an image or reference. Your draft is unchanged.') }
   }
   return {
     status: 'ok',
@@ -269,20 +270,20 @@ export async function enhanceDraft(options: {
 }): Promise<EnhanceResult> {
   const { req, settings } = options
   if (options.signal?.aborted) {
-    return { status: 'error', code: 'cancelled', message: '已取消增强。' }
+    return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
   }
   if (!req.draft.trim()) {
-    return { status: 'error', code: 'empty', message: '草稿是空的，先输入一些内容吧。' }
+    return { status: 'error', code: 'empty', message: t('草稿是空的，先输入一些内容吧。', 'The draft is empty. Write something first.') }
   }
   if (req.draft.length > MAX_DRAFT_CHARS) {
     return {
       status: 'error',
       code: 'too-long',
-      message: `草稿超过 ${MAX_DRAFT_CHARS} 字上限，请缩短后再增强。`
+      message: t(`草稿超过 ${MAX_DRAFT_CHARS} 字上限，请缩短后再增强。`, `The draft is over ${MAX_DRAFT_CHARS} characters. Shorten it and try again.`)
     }
   }
   if (!settings.primary) {
-    return { status: 'error', code: 'no-model', message: '还没有选择模型，请先在设置面板中配置。' }
+    return { status: 'error', code: 'no-model', message: t('还没有选择模型，请先在设置面板中配置。', 'No model is selected. Pick one in the settings panel.') }
   }
 
   let projectContext = ''
@@ -299,7 +300,7 @@ export async function enhanceDraft(options: {
   }
 
   if (options.signal?.aborted) {
-    return { status: 'error', code: 'cancelled', message: '已取消增强。' }
+    return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
   }
 
   const mayAsk = computeMayAsk(settings, req)
@@ -333,7 +334,7 @@ export async function enhanceDraft(options: {
         signal: options.signal
       })
       if (options.signal?.aborted) {
-        return { status: 'error', code: 'cancelled', message: '已取消增强。' }
+        return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
       }
       const parsed = parseEnhancementResponse({
         rawText: output.text,
@@ -358,11 +359,11 @@ export async function enhanceDraft(options: {
       return parsed
     } catch (err) {
       if (options.signal?.aborted) {
-        return { status: 'error', code: 'cancelled', message: '已取消增强。' }
+        return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
       }
       const pe = err instanceof ProviderError
         ? err
-        : new ProviderError('unknown', '调用模型失败，请稍后重试。')
+        : new ProviderError('unknown', t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.'))
       const result: EnhanceResult = { status: 'error', code: pe.code, message: pe.message }
       if (hasNext && FALLBACK_CODES.has(pe.code)) {
         lastError = result
@@ -372,5 +373,5 @@ export async function enhanceDraft(options: {
     }
   }
 
-  return lastError ?? { status: 'error', code: 'unknown', message: '调用模型失败，请稍后重试。' }
+  return lastError ?? { status: 'error', code: 'unknown', message: t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.') }
 }

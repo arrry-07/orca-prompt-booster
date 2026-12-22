@@ -14,6 +14,10 @@
   let hovered = null
   let timer = 0
 
+  // Orca's own language decides: Chinese, or English for everything else.
+  const t = (zh, en) => (/^zh\b/i.test(root.lang) ? zh : en)
+  let locale = null // the last one the worker was told
+
   const post = (message) => window.__promptBoosterSend(JSON.stringify(message))
   const listen = (type, handler) => window.addEventListener(type, handler, { capture: true, signal: aborter.signal })
 
@@ -144,8 +148,8 @@
 
   /** Why this draft can't be rewritten, or null. */
   function refusal({ draft, nodes }) {
-    if (draft.trimStart().startsWith('/')) return '以 / 开头的命令不改写'
-    return nodes.length > 200 ? '图片和引用超过 200 个，没法改写' : null
+    if (draft.trimStart().startsWith('/')) return t('以 / 开头的命令不改写', 'Commands that start with / are not rewritten')
+    return nodes.length > 200 ? t('图片和引用超过 200 个，没法改写', 'Drafts with more than 200 images and references can’t be rewritten') : null
   }
 
   function start(dom, editor, chat) {
@@ -192,9 +196,9 @@
 
   function finish(chat, job, { prompt, model, tokens, usedFallback }) {
     const doc = build(prompt, job.nodes)
-    if (!doc) return say(chat, '结果里的图片或引用标记对不上，草稿没有改动。请再试一次', { ms: 8000, error: true })
+    if (!doc) return say(chat, t('结果里的图片或引用标记对不上，草稿没有改动。请再试一次', 'The rewrite lost track of an image or reference. Your draft is unchanged. Please try again'), { ms: 8000, error: true })
     const name = models.find((m) => m.sourceId === model.sourceId && m.model === model.model)?.label ?? model.model
-    const used = [name, tokens !== null && `${tokens.toLocaleString('en-US')} token`, usedFallback && '主用模型失败，换了备用'].filter(Boolean).join(' · ')
+    const used = [name, tokens !== null && `${tokens.toLocaleString('en-US')} token`, usedFallback && t('主用模型失败，换了备用', 'main model failed, used the fallback')].filter(Boolean).join(' · ')
     const result = { doc, used }
     const dom = findDom(chat.id)
     // Only an untouched draft in the same chat is replaced; otherwise the person decides.
@@ -204,8 +208,8 @@
     say(chat, '', {
       ms: 0,
       children: [
-        h('button', { type: 'button', class: 'pb-use', onclick: () => { const to = findDom(chat.id); if (to) act(to) } }, '已改好，点此使用'),
-        h('button', { type: 'button', class: 'pb-x', 'aria-label': '丢弃这次结果', title: '丢弃这次结果', onclick: () => { chat.pending = null; hush(chat); sync() } }, icon('close'))
+        h('button', { type: 'button', class: 'pb-use', onclick: () => { const to = findDom(chat.id); if (to) act(to) } }, t('已改好，点此使用', 'Rewrite ready, click to use')),
+        h('button', { type: 'button', class: 'pb-x', 'aria-label': t('丢弃这次结果', 'Discard this rewrite'), title: t('丢弃这次结果', 'Discard this rewrite'), onclick: () => { chat.pending = null; hush(chat); sync() } }, icon('close'))
       ]
     })
   }
@@ -217,15 +221,15 @@
     const after = signature(editor)
     const same = after === JSON.stringify(before)
     chat.undo = same ? null : { before, after }
-    say(chat, same ? `已经很清楚，没有改动 · ${used}` : used)
+    say(chat, same ? t(`已经很清楚，没有改动 · ${used}`, `Already clear, nothing changed · ${used}`) : used)
   }
 
   // ---------------------------------------------------------------- level and question boxes
 
-  const LEVELS = [
-    ['light', '轻度润色', '只理顺语句，不加内容'],
-    ['medium', '适度增强', '补上缺的关键点，保持简短'],
-    ['detailed', '详细扩写', '写成分条的完整需求']
+  const levelCards = () => [
+    ['light', t('轻度润色', 'Light'), t('只理顺语句，不加内容', 'Tidy the wording, add nothing')],
+    ['medium', t('适度增强', 'Medium'), t('补上缺的关键点，保持简短', 'Fill key gaps, stay short')],
+    ['detailed', t('详细扩写', 'Detailed'), t('写成分条的完整需求', 'A full, structured request')]
   ]
   let lastLevel = 'light'
 
@@ -250,25 +254,25 @@
       dom?.focus()
       sync()
     }
-    const cards = LEVELS.map(([level, name, hint], index) => h('button', { type: 'button', class: 'pb-level', 'data-level': level, onclick: () => pick(level) },
+    const cards = levelCards().map(([level, name, hint], index) => h('button', { type: 'button', class: 'pb-level', 'data-level': level, onclick: () => pick(level) },
       h('span', { class: 'pb-level-name' }, name, h('kbd', {}, String(index + 1))), h('span', { class: 'pb-hint' }, hint)))
-    const el = h('div', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': '选择增强力度', 'data-pb': true, hidden: true, onkeydown: (event) => {
+    const el = h('div', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': t('选择增强力度', 'Choose a level'), 'data-pb': true, hidden: true, onkeydown: (event) => {
       const index = cards.indexOf(document.activeElement)
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
-      if (LEVELS[event.key - 1]) pick(LEVELS[event.key - 1][0])
+      if (cards[event.key - 1]) pick(cards[event.key - 1].dataset.level)
       else if (step && index >= 0) cards[(index + step + cards.length) % cards.length].focus()
       else return
       event.preventDefault()
     } },
       h('div', { class: 'pb-levels' }, ...cards),
-      h('div', { class: 'pb-foot' }, h('span', { class: 'pb-hint' }, 'Esc 取消'), h('label', { class: 'pb-keep' }, keep, '以后都用这档，不再问')))
+      h('div', { class: 'pb-foot' }, h('span', { class: 'pb-hint' }, t('Esc 取消', 'Esc to cancel')), h('label', { class: 'pb-keep' }, keep, t('以后都用这档，不再问', 'Always use this, don’t ask'))))
     open(chat, el, cards.find((card) => card.dataset.level === lastLevel))
   }
 
   function ask(chat, questions) {
-    const form = h('form', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': '增强前先确认', 'data-pb': true, hidden: true })
+    const form = h('form', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': t('增强前先确认', 'Before rewriting'), 'data-pb': true, hidden: true })
     const rows = questions.slice(0, 3).map(({ question, options }, index) => {
-      const other = h('input', { type: 'text', class: 'pb-other', maxlength: 1000, placeholder: '自己填…', 'aria-label': `${question}（自己填）`, oninput: () => radios.forEach((r) => (r.checked = false)) })
+      const other = h('input', { type: 'text', class: 'pb-other', maxlength: 1000, placeholder: t('自己填…', 'Your own answer…'), 'aria-label': t(`${question}（自己填）`, `${question} (your own answer)`), oninput: () => radios.forEach((r) => (r.checked = false)) })
       const radios = options.map((option) => h('input', { type: 'radio', name: `${chat.job.requestId}-${index}`, value: option, onchange: () => (other.value = '') }))
       form.append(h('fieldset', {}, h('legend', {}, question), h('div', { class: 'pb-opts' }, ...radios.map((r) => h('label', { class: 'pb-opt' }, r, h('span', {}, r.value))), other)))
       return { question, answer: () => other.value.trim() || radios.find((r) => r.checked)?.value || '' }
@@ -285,9 +289,9 @@
       reply({ answers: rows.map((row) => ({ question: row.question, answer: row.answer() })) })
     }
     form.append(h('div', { class: 'pb-foot' },
-      h('span', { class: 'pb-hint' }, 'Esc 取消'),
-      h('button', { type: 'button', class: 'pb-text', onclick: () => reply({ skipQuestions: true }) }, '跳过，直接增强'),
-      h('button', { type: 'submit', class: 'pb-solid' }, '继续')))
+      h('span', { class: 'pb-hint' }, t('Esc 取消', 'Esc to cancel')),
+      h('button', { type: 'button', class: 'pb-text', onclick: () => reply({ skipQuestions: true }) }, t('跳过，直接增强', 'Skip')),
+      h('button', { type: 'submit', class: 'pb-solid' }, t('继续', 'Continue'))))
     open(chat, form, form.querySelector('input'))
   }
 
@@ -382,13 +386,13 @@
     closeMenu()
     if (same) return
     hideTip()
-    const el = h('div', { class: 'pb-float pb-menu', role: 'dialog', 'aria-label': '增强设置', 'data-pb': true })
+    const el = h('div', { class: 'pb-float pb-menu', role: 'dialog', 'aria-label': t('增强设置', 'Prompt Booster settings'), 'data-pb': true })
     menu = { el, anchor: mounts.get(dom).caret, dom, back: document.activeElement }
     menu.anchor.setAttribute('aria-expanded', 'true')
     root.append(el)
     renderMenu()
     layout()
-    post({ type: 'ready' }) // Fresh model lists redraw the open menu.
+    post({ type: 'ready', locale }) // Fresh model lists redraw the open menu.
     ;(el.querySelector('.pb-item[aria-pressed="true"]') ?? el.querySelector('button'))?.focus()
   }
 
@@ -425,23 +429,23 @@
         list.append(button(`${sourceId}/${model}`, { class: 'pb-item', 'aria-pressed': String(current), onclick: () => choose({ primary: { sourceId, model } }) },
           icon('check'),
           h('span', { class: 'pb-name', title: label }, label),
-          costly && h('span', { class: 'pb-tag', title: '每次调用自带一万多 token' }, '开销大')))
+          costly && h('span', { class: 'pb-tag', title: t('每次调用自带一万多 token', 'Every call adds more than ten thousand tokens') }, t('开销大', 'Costly'))))
       }
     }
-    if (!models.length) list.append(h('div', { class: 'pb-empty' }, '还没有可用模型。打开侧边栏的“提示词增强”面板添加来源。'))
+    if (!models.length) list.append(h('div', { class: 'pb-empty' }, t('还没有可用模型。打开侧边栏的“提示词增强”面板添加来源。', 'No models yet. Open the Prompt Booster panel in the sidebar to add a source.')))
 
     const { level, history, historyTurns } = settings
-    const levels = [['ask', '每次问'], ['light', '轻'], ['medium', '中'], ['detailed', '详']]
-    const modes = [['off', '关'], ['auto', '自动'], ['always', '总是']]
+    const levels = [['ask', t('每次问', 'Ask')], ['light', t('轻', 'Light')], ['medium', t('中', 'Medium')], ['detailed', t('详', 'Detailed')]]
+    const modes = [['off', t('关', 'Off')], ['auto', t('自动', 'Auto')], ['always', t('总是', 'Always')]]
     const step = (delta, sign, name) => button(name, { 'aria-label': name, disabled: history === 'off' || historyTurns + delta < 1 || historyTurns + delta > 20, onclick: () => choose({ historyTurns: settings.historyTurns + delta }) }, sign)
     el.append(
       list,
       h('div', { class: 'pb-sep' }),
-      h('div', { class: 'pb-row' }, h('span', {}, '增强力度'), h('span', { class: 'pb-seg', role: 'group', 'aria-label': '增强力度' },
+      h('div', { class: 'pb-row' }, h('span', {}, t('增强力度', 'Level')), h('span', { class: 'pb-seg', role: 'group', 'aria-label': t('增强力度', 'Level') },
         ...levels.map(([value, text]) => button(value, { 'aria-pressed': String(level === value), onclick: () => choose({ level: value }) }, text)))),
-      h('div', { class: 'pb-row' }, h('span', {}, '带上聊天记录'), h('span', { class: 'pb-seg', role: 'group', 'aria-label': '带上聊天记录' },
+      h('div', { class: 'pb-row' }, h('span', {}, t('带上聊天记录', 'Chat history')), h('span', { class: 'pb-seg', role: 'group', 'aria-label': t('带上聊天记录', 'Chat history') },
         ...modes.map(([value, text]) => button(value, { 'aria-pressed': String(history === value), onclick: () => choose({ history: value }) }, text)))),
-      h('div', { class: 'pb-row' }, h('span', {}, '最多几轮'), h('span', { class: 'pb-step' }, step(-1, '−', '少一轮'), h('span', {}, String(historyTurns)), step(1, '+', '多一轮'))))
+      h('div', { class: 'pb-row' }, h('span', {}, t('最多几轮', 'Maximum turns')), h('span', { class: 'pb-step' }, step(-1, '−', t('少一轮', 'One turn less')), h('span', {}, String(historyTurns)), step(1, '+', t('多一轮', 'One turn more')))))
 
     list.scrollTop = top
     if (focused) el.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
@@ -449,19 +453,20 @@
 
   // ---------------------------------------------------------------- the button in each composer
 
-  const LABELS = { idle: '增强提示词', busy: '处理中，点击取消', ready: '已改好，点此使用', done: '还原到增强前' }
+  const labels = () => ({ idle: t('增强提示词', 'Enhance prompt'), busy: t('处理中，点击取消', 'Working, click to cancel'), ready: t('已改好，点此使用', 'Rewrite ready, click to use'), done: t('还原到增强前', 'Restore my draft') })
 
   function paint(dom) {
-    const { main, editor } = mounts.get(dom)
+    const { main, caret, editor } = mounts.get(dom)
     const state = stateOf(dom)
     const empty = state === 'idle' && !editor.getText().trim()
-    const label = empty ? '先写点内容再增强' : LABELS[state] + (settings.hotkey ? `（${settings.hotkey}）` : '')
+    const label = empty ? t('先写点内容再增强', 'Write something first') : labels()[state] + (settings.hotkey ? t(`（${settings.hotkey}）`, ` (${settings.hotkey})`) : '')
     if (main.dataset.state !== state) {
       main.dataset.state = state
       main.replaceChildren(icon(state))
     }
     main.setAttribute('aria-disabled', String(empty))
     main.setAttribute('aria-label', label)
+    caret.setAttribute('aria-label', t('模型和聊天记录', 'Model and settings'))
     if (hovered === main) showTip(main)
   }
 
@@ -479,7 +484,7 @@
       onblur: hideTip
     })
     const main = h('button', { type: 'button', class: 'pb-btn', onclick: () => act(dom), ...tipOn(() => main) })
-    const caret = h('button', { type: 'button', class: 'pb-btn pb-caret', 'aria-label': '模型和聊天记录', 'aria-expanded': 'false', onclick: () => toggleMenu(dom), ...tipOn(() => caret) }, icon('caret'))
+    const caret = h('button', { type: 'button', class: 'pb-btn pb-caret', 'aria-expanded': 'false', onclick: () => toggleMenu(dom), ...tipOn(() => caret) }, icon('caret'))
     // Clicking never takes the caret out of the draft.
     const box = h('span', { class: 'pb-box', 'data-pb': true, onmousedown: (e) => e.preventDefault() }, main, caret)
     anchor.before(box)
@@ -498,6 +503,10 @@
   function sync() {
     clearTimeout(timer)
     timer = 0
+    if (locale !== root.lang) {
+      locale = root.lang
+      post({ type: 'ready', locale })
+    }
     for (const [dom, m] of mounts) if (!dom.isConnected || !m.box.isConnected || m.editor !== dom.editor) unmount(dom)
     for (const dom of document.querySelectorAll(`${SCOPE} .ProseMirror`)) {
       if (!mounts.has(dom) && dom.editor) mount(dom)
@@ -592,8 +601,7 @@
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['class', 'style', 'hidden', 'data-compact', 'data-native-chat-composer-scope']
+    attributeFilter: ['lang', 'class', 'style', 'hidden', 'data-compact', 'data-native-chat-composer-scope']
   })
   sync()
-  post({ type: 'ready' })
 })()

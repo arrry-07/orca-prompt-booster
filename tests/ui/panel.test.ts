@@ -14,13 +14,13 @@ const SOURCES = [
 // Two models that the mocked list below offers.
 const SETTINGS = { ...DEFAULT_SETTINGS, primary: { sourceId: 'magpie', model: 'group/minimax-m4' }, fallback: { sourceId: 'magpie', model: 'auto/deepseek-v4.1-flash' } }
 
-async function open(patch: Partial<PanelState> = {}) {
+async function open(patch: Partial<PanelState> = {}, locale = 'zh-CN') {
   const calls: [string, any][] = []
   let data: PanelState = { settings: SETTINGS, sources: SOURCES, connection: 'connected', ...patch }
   const record = <T>(name: string, answer: (input: any) => T) => (input: any) => (calls.push([name, input]), answer(input))
   const host = mockHost({
     requests: {
-      'state.get': () => data,
+      'state.get': record('state.get', () => data),
       'settings.set': record('settings.set', (input) => (data = { ...data, settings: { ...data.settings, ...input } }).settings),
       'source.save': record('source.save', (input) => source({ ...input, id: input.id ?? 'new' })),
       'source.remove': record('source.remove', () => ({ ok: true as const })),
@@ -28,7 +28,7 @@ async function open(patch: Partial<PanelState> = {}) {
       'source.test': record('source.test', () => ({ ok: true, ms: 1234, message: '连接正常' }))
     }
   })
-  const view = await mount(panel, { host })
+  const view = await mount(panel, { host, locale })
   const sent = (name: string) => calls.filter(([n]) => n === name).map(([, input]) => input)
   return { view, sent }
 }
@@ -127,7 +127,7 @@ test('a late connection response stays with its original model', async () => {
       }
     }
   })
-  const view = await mount(panel, { host })
+  const view = await mount(panel, { host, locale: 'zh-CN' })
   const button = { type: 'Button', text: '测试连接' } as const
   const checking = view.press(button)
   try {
@@ -145,4 +145,24 @@ test('a late connection response stays with its original model', async () => {
     await checking
     await view.unmount()
   }
+})
+
+test('in English everywhere else, and the worker learns the language', async () => {
+  const sources = SOURCES.map((s) => ({ ...s, name: s.id, available: s.id !== 'codex' }))
+  const { view, sent } = await open({ sources, connection: 'no-port' }, 'fr')
+  assert.deepEqual(sent('state.get'), [{ locale: 'fr' }])
+  const english = () => assert.doesNotMatch(JSON.stringify(view.tree()), /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
+  english()
+  await view.select({ label: 'Main source' }, 'codex')
+  english()
+  await view.select({ label: 'Settings' }, 'context')
+  await view.type({ label: 'Shortcut' }, 'x', { replace: true })
+  await view.type({ label: 'Extra instructions' }, 'short')
+  english()
+  await view.select({ label: 'Settings' }, 'sources')
+  await view.toggle({ type: 'Collapsible', label: 'r1' })
+  await view.press({ type: 'Button', text: 'Edit' })
+  await view.press({ type: 'Button', text: 'Remove' })
+  english()
+  clean(view)
 })

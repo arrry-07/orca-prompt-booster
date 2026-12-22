@@ -375,6 +375,40 @@ describe('page script', () => {
     assert.equal(await bubble(), '')
   })
 
+  test('in English when Orca is, and it follows a change at once', async () => {
+    const english = async (what: string) => {
+      const seen = await run(`[...document.querySelectorAll('[data-pb]')].flatMap((el) => [el, ...el.querySelectorAll('*')]).filter((el) => el.localName !== 'style').flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).concat(['aria-label', 'title', 'placeholder'].map((name) => el.getAttribute(name) ?? ''))).join('|')`)
+      assert.doesNotMatch(seen, /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/, what)
+      return seen as string
+    }
+    const label = () => run(`mock.button().getAttribute('aria-label')`)
+    assert.equal(await label(), '先写点内容再增强')
+    await run(`document.documentElement.lang = 'en'`)
+    await sleep(200)
+    assert.deepEqual((await sent('ready')).at(-1), { type: 'ready', locale: 'en' })
+    assert.equal(await label(), 'Write something first')
+
+    await run(`mock.config({ level: 'ask' }); mock.editor().type('fix it')`)
+    assert.equal(await label(), 'Enhance prompt (Alt+Shift+E)')
+    await page.click('mock.caret()')
+    assert.match(await english('menu'), /Chat history/)
+    assert.equal(await run(`[...document.querySelectorAll('.pb-row')].every((row) => row.offsetHeight < 40 && row.lastElementChild.getBoundingClientRect().right <= row.getBoundingClientRect().right - 7)`), true)
+    await page.key('Escape')
+    await run(`mock.config({}, []); mock.caret().click()`)
+    assert.match(await english('empty menu'), /No models yet/)
+    await page.key('Escape')
+    await run(`mock.config({ level: 'ask' }); mock.button().click()`)
+    assert.match(await english('levels'), /Tidy the wording/)
+    await run(`document.querySelector('[data-level="medium"]').click(); mock.reply({ status: 'ask', questions: [{ question: 'Which one?', options: ['A', 'B'] }] })`)
+    assert.match(await english('questions'), /Which one\? \(your own answer\)/)
+    await run(`document.querySelector('.pb-ask .pb-text').click(); mock.editor().type('changed'); mock.reply(mock.ok('Fix it.'))`)
+    assert.match(await english('ready'), /Rewrite ready/)
+    await run(`mock.button().click()`)
+    assert.equal(await label(), 'Restore my draft (Alt+Shift+E)')
+    await run(`mock.editor().type('/clear'); mock.button().click()`)
+    assert.match(await english('refused'), /not rewritten/)
+  })
+
   test('dispose leaves nothing behind, and injecting again replaces the old copy', async () => {
     await page.inject()
     await run('mock.config()') // the worker answers the new copy's `ready`

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-22
+
+- English interface. The button, popups, menu, settings panel, status bar and messages follow Orca's language: Chinese when Orca is in Chinese, English otherwise.
+- Questions are asked in the language of the draft.
+- 新增英文界面，跟随 Orca 的语言自动切换；提问使用草稿的语言。
+
 ## 0.2.0 — 2026-12-22
 
 First public release.

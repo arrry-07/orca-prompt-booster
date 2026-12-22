@@ -3,28 +3,29 @@
   "manifestVersion": 2,
   "execution": "trusted-worker",
   "id": "prompt-booster",
-  "name": "提示词增强 · Prompt Booster",
-  "version": "0.2.0",
-  "description": "在聊天框发送键旁加一个增强按钮：选轻度、适度或详细，草稿原地改清楚，再点一下还原，从不自动发送。 A button beside Send that rewrites your draft in place at the level you pick, with one-click undo. It never sends.",
+  "name": "Prompt Booster · 提示词增强",
+  "version": "0.3.0",
+  "description": "A button beside Send that rewrites your draft in place at the level you pick, with one-click undo. It never sends. 在发送键旁加一个增强按钮：选力度，草稿原地改清楚，可一键还原，从不自动发送。",
   "author": { "name": "arrry-07", "url": "https://github.com/arrry-07" },
   "license": "MIT",
   "homepage": "https://github.com/arrry-07/orca-prompt-booster#readme",
   "repository": "https://github.com/arrry-07/orca-prompt-booster",
   "icon": "assets/icon.png",
-  "cover": { "path": "assets/cover.png", "alt": "聊天草稿上方弹出三张卡片：轻度润色、适度增强、详细扩写" },
+  "cover": { "path": "assets/cover.png", "alt": "Three cards above a chat draft: Light, Medium and Detailed" },
   "screenshots": [
-    { "path": "assets/levels-light.png", "alt": "点增强按钮后，输入框上方弹出三档力度", "caption": "每次选力度 · Pick a level", "theme": "light" },
-    { "path": "assets/levels-dark.png", "alt": "深色主题下的三档力度弹窗", "caption": "每次选力度 · Pick a level", "theme": "dark" },
-    { "path": "assets/questions.png", "alt": "需求缺关键信息时，弹窗给出选项让你选", "caption": "缺关键信息时先问你 · Asks when something only you know is missing" },
-    { "path": "assets/result.png", "alt": "改写后的草稿写回输入框，按钮变成还原", "caption": "原地写回，可一键还原 · Rewritten in place, one click to undo" },
-    { "path": "assets/menu.png", "alt": "按钮旁的小菜单，可换模型、力度和聊天记录", "caption": "随手换模型和力度 · Switch model and level" }
+    { "path": "assets/levels-light.png", "alt": "A popup above the chat box offers Light, Medium and Detailed", "caption": "Pick a level each time, or fix one", "theme": "light" },
+    { "path": "assets/levels-dark.png", "alt": "The same popup in the dark theme", "caption": "Pick a level each time, or fix one", "theme": "dark" },
+    { "path": "assets/questions.png", "alt": "A popup with two questions and choices for each", "caption": "Asks first when only you know something that matters" },
+    { "path": "assets/result.png", "alt": "The rewritten draft in the chat box, with an undo button beside Send", "caption": "Rewritten in place, one click to undo" },
+    { "path": "assets/menu.png", "alt": "The menu beside the button, with models, level and chat history", "caption": "Switch the model or level on the spot" },
+    { "path": "assets/zh/levels.png", "alt": "输入框上方弹出轻度润色、适度增强、详细扩写三张卡片", "caption": "Orca 用中文时，界面就是中文" }
   ],
   "engines": { "orca": ">=1.4.318" },
   "pluginApi": 1,
   "main": "src/main.ts",
   "contributes": {
-    "panels": [{ "id": "settings", "title": "提示词增强", "entry": "src/panel.tsx", "ui": "components" }],
-    "statusBarItems": [{ "id": "status", "text": "增强", "icon": "zap", "tooltip": "提示词增强正在启动" }]
+    "panels": [{ "id": "settings", "title": "Prompt Booster · 提示词增强", "entry": "src/panel.tsx", "ui": "components" }],
+    "statusBarItems": [{ "id": "status", "text": "Booster", "icon": "zap", "tooltip": "Prompt Booster · 提示词增强" }]
   },
   "capabilities": [
     { "kind": "workspace:read" },

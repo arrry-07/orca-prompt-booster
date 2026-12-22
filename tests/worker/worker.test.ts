@@ -11,6 +11,8 @@ import { parsePageMessage } from '../../src/settings.ts'
 test('parsePageMessage validates untrusted page payloads strictly', () => {
   assert.equal(parsePageMessage('not-json'), null)
   assert.equal(parsePageMessage({ type: 'unknown' }), null)
+  assert.deepEqual(parsePageMessage({ type: 'ready', locale: 'zh-CN' }), { type: 'ready', locale: 'zh-CN' })
+  assert.deepEqual(parsePageMessage({ type: 'ready', locale: '<img>' }), { type: 'ready' })
   assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: -1, turns: [] }), null)
   assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'ask', placeholders: 0, turns: [] }), null)
   assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: 0, turns: [] })?.type, 'enhance')
@@ -196,6 +198,43 @@ test('worker keeps secrets strictly in orca.secrets, updates status bar on no-po
   hooks.onStatus?.('connected')
   await worker.deactivate()
   assert.ok(PAGE_GLOBAL.length > 0)
+})
+
+test('the worker speaks the language the page reports, and remembers it', async () => {
+  let receive!: (targetId: string, msg: PageMessage) => void
+  const sent: WorkerMessage[] = []
+  const host = mockHost({ storage: { locale: 'zh-CN' } })
+  const worker = await mountWorker({
+    default: (orca) => activateWithOptions(orca, {
+      fetcher: async () => new Response('{}', { status: 500 }),
+      detectBuiltInsFn: async () => ({ magpie: { available: false, models: [] }, claude: false, codex: false, agy: false }),
+      createBridgeFn: (opts) => {
+        receive = opts.onMessage
+        return { start: () => opts.onStatus('no-port'), async stop() {}, broadcast() {}, sendTo: (_id, msg) => sent.push(msg) }
+      }
+    }),
+    deactivate
+  }, { host })
+  const status = () => JSON.stringify(host.callsOf('statusBar.update').at(-1))
+  const empty = async () => {
+    receive('t1', { type: 'enhance', requestId: 'r', level: 'light', draft: ' ', placeholders: 0, turns: [] })
+    await new Promise((r) => setTimeout(r, 40))
+    const last = sent.at(-1)
+    return last?.type === 'result' && last.result.status === 'error' ? last.result.message : ''
+  }
+  try {
+    assert.match(status(), /需重开/)
+    assert.match(await empty(), /草稿是空的/)
+    receive('t1', { type: 'ready', locale: 'en' })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.match(status(), /reopen Orca/)
+    assert.match(await empty(), /The draft is empty/)
+    assert.equal(host.data().storage.locale, 'en')
+    await worker.request('state.get', { locale: 'zh-CN' })
+    assert.match(status(), /需重开/)
+  } finally {
+    await worker.deactivate()
+  }
 })
 
 test('CLI checks mount the worker without connecting to the real desktop or probing providers', async () => {

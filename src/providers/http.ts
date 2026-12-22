@@ -1,6 +1,7 @@
 // HTTP providers: OpenAI-compatible, Anthropic Messages, and Gemini GenerateContent.
 // Adapted in part from agy-powertools (MIT, Copyright (c) 2026 WhiteBr1ck and contributors).
 import type { Effort, SourceKind } from '../protocol.ts'
+import { t } from '../i18n.ts'
 import {
   HTTP_TIMEOUT_MS,
   LIST_MODELS_TIMEOUT_MS,
@@ -29,34 +30,34 @@ const DEFAULT_MAX_TOKENS = 4096
 
 export function validateBaseUrl(kind: SourceKind, rawUrl: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
   if (kind !== 'openai' && kind !== 'anthropic' && kind !== 'gemini') {
-    return { ok: false, error: '不支持的 HTTP 协议类型。' }
+    return { ok: false, error: t('不支持的 HTTP 协议类型。', 'This API type is not supported.') }
   }
   const value = rawUrl.trim() || DEFAULT_BASE_URLS[kind]
   if (value.length > 512 || CONTROL_OR_SPACE_RE.test(value)) {
-    return { ok: false, error: '接口地址包含非法字符或过长。' }
+    return { ok: false, error: t('接口地址包含非法字符或过长。', 'The base URL is too long or has invalid characters.') }
   }
   if (value.includes('?') || value.includes('#')) {
-    return { ok: false, error: '接口地址不能包含查询参数或 # 片段。' }
+    return { ok: false, error: t('接口地址不能包含查询参数或 # 片段。', 'The base URL can’t have a query or a # fragment.') }
   }
   const schemeIdx = value.indexOf('://')
-  if (schemeIdx === -1) return { ok: false, error: '接口地址需以 http:// 或 https:// 开头。' }
+  if (schemeIdx === -1) return { ok: false, error: t('接口地址需以 http:// 或 https:// 开头。', 'The base URL must start with http:// or https://.') }
   const rest = value.slice(schemeIdx + 3)
   const slashIdx = rest.indexOf('/')
   const authority = slashIdx === -1 ? rest : rest.slice(0, slashIdx)
   if (authority.includes('@')) {
-    return { ok: false, error: '接口地址不能内嵌账号或密码。' }
+    return { ok: false, error: t('接口地址不能内嵌账号或密码。', 'The base URL can’t contain a user name or password.') }
   }
   let parsed: URL
   try {
     parsed = new URL(value)
   } catch {
-    return { ok: false, error: '接口地址格式不正确。' }
+    return { ok: false, error: t('接口地址格式不正确。', 'The base URL is not valid.') }
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, error: '接口地址仅支持 http 或 https。' }
+    return { ok: false, error: t('接口地址仅支持 http 或 https。', 'The base URL must use http or https.') }
   }
   if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    return { ok: false, error: '接口地址格式不正确。' }
+    return { ok: false, error: t('接口地址格式不正确。', 'The base URL is not valid.') }
   }
   return { ok: true, baseUrl: `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}` }
 }
@@ -86,10 +87,10 @@ async function fetchWithSafeRedirects(
     const location = REDIRECT_STATUSES.has(response.status) ? response.headers.get('location') : null
     if (!location) return response
     void response.body?.cancel?.().catch(() => {})
-    if (hops >= 5) throw new ProviderError('network', '接口重定向次数过多。')
+    if (hops >= 5) throw new ProviderError('network', t('接口重定向次数过多。', 'The server redirected too many times.'))
     const nextUrl = new URL(location, currentUrl)
     if (currentUrl.protocol === 'https:' && nextUrl.protocol === 'http:') {
-      throw new ProviderError('network', '拒绝从 HTTPS 降级重定向到 HTTP。')
+      throw new ProviderError('network', t('拒绝从 HTTPS 降级重定向到 HTTP。', 'Refused a redirect from HTTPS to HTTP.'))
     }
     const headers = new Headers(currentInit.headers)
     if (nextUrl.origin !== currentUrl.origin) {
@@ -202,7 +203,7 @@ function buildRequest(
   const effort: Effort = includeEffort ? input.effort : ''
   const key = apiKey.trim()
   if (key && HEADER_UNSAFE_RE.test(key)) {
-    throw new ProviderError('auth', 'API 密钥包含非法字符，请重新填写。')
+    throw new ProviderError('auth', t('API 密钥包含非法字符，请重新填写。', 'The API key has invalid characters. Enter it again.'))
   }
 
   if (kind === 'openai') {
@@ -322,7 +323,7 @@ export async function callHttpCompletion(options: {
     try {
       data = JSON.parse(textBody) as Record<string, unknown>
     } catch {
-      throw new ProviderError('network', '模型接口返回了无法解析的数据。')
+      throw new ProviderError('network', t('模型接口返回了无法解析的数据。', 'The server’s answer could not be read.'))
     }
 
     if (data.error) {
@@ -350,7 +351,7 @@ export async function callHttpCompletion(options: {
     }
 
     if (!text.trim()) {
-      throw new ProviderError('empty', '模型返回了空内容，请重试或换一个模型。')
+      throw new ProviderError('empty', t('模型返回了空内容，请重试或换一个模型。', 'The model returned nothing. Try again or pick another model.'))
     }
     return {
       text,
@@ -360,13 +361,13 @@ export async function callHttpCompletion(options: {
   } catch (err) {
     if (err instanceof ProviderError) throw err
     if (options.input.signal?.aborted) {
-      throw new ProviderError('cancelled', '已取消增强。')
+      throw new ProviderError('cancelled', t('已取消增强。', 'Cancelled.'))
     }
     if (scoped.isTimeout()) {
-      throw new ProviderError('timeout', '请求超时，请稍后重试或换一个更快的模型。')
+      throw new ProviderError('timeout', t('请求超时，请稍后重试或换一个更快的模型。', 'The request timed out. Try again later or pick a faster model.'))
     }
     const raw = err instanceof Error ? err.message : String(err)
-    throw new ProviderError('network', `无法连接模型服务：${sanitizeProviderText(raw, options.apiKey)}`)
+    throw new ProviderError('network', t(`无法连接模型服务：${sanitizeProviderText(raw, options.apiKey)}`, `The model service could not be reached: ${sanitizeProviderText(raw, options.apiKey)}`))
   } finally {
     scoped.cleanup()
   }
@@ -385,7 +386,7 @@ export async function listHttpModels(options: {
 
   const key = options.apiKey.trim()
   if (key && HEADER_UNSAFE_RE.test(key)) {
-    return { models: [], error: 'API 密钥包含非法字符，请重新填写。' }
+    return { models: [], error: t('API 密钥包含非法字符，请重新填写。', 'The API key has invalid characters. Enter it again.') }
   }
 
   let url = ''
@@ -433,10 +434,10 @@ export async function listHttpModels(options: {
     }
     return { models: [...ids].sort((a, b) => a.localeCompare(b)) }
   } catch (err) {
-    if (options.signal?.aborted) return { models: [], error: '已取消读取模型列表。' }
-    if (scoped.isTimeout()) return { models: [], error: '读取模型列表超时。' }
+    if (options.signal?.aborted) return { models: [], error: t('已取消读取模型列表。', 'Loading the model list was cancelled.') }
+    if (scoped.isTimeout()) return { models: [], error: t('读取模型列表超时。', 'Loading the model list timed out.') }
     const raw = err instanceof Error ? err.message : String(err)
-    return { models: [], error: `无法读取模型列表：${sanitizeProviderText(raw, options.apiKey)}` }
+    return { models: [], error: t(`无法读取模型列表：${sanitizeProviderText(raw, options.apiKey)}`, `The model list could not be read: ${sanitizeProviderText(raw, options.apiKey)}`) }
   } finally {
     scoped.cleanup()
   }

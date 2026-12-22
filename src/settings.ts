@@ -180,7 +180,10 @@ export function parsePageMessage(raw: unknown): PageMessage | null {
   }
   if (!isPlainObject(parsed) || typeof parsed.type !== 'string') return null
 
-  if (parsed.type === 'ready') return { type: 'ready' }
+  if (parsed.type === 'ready') {
+    const { locale } = parsed
+    return typeof locale === 'string' && /^[\w-]{2,35}$/.test(locale) ? { type: 'ready', locale } : { type: 'ready' }
+  }
 
   if (parsed.type === 'cancel') {
     const requestId = typeof parsed.requestId === 'string' ? parsed.requestId.trim() : ''

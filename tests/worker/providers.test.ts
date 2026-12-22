@@ -125,7 +125,7 @@ test('supports openai, anthropic, and gemini responses and model lists', async (
 test('a switched-off model is not reported as a login problem', () => {
   const off = classifyCliFailure('unexpected status 403 Forbidden: model codex/gpt-6-luna is not one of the models ticked for ChatGPT in magpie')
   assert.equal(off.code, 'unknown')
-  assert.match(off.message, /换一个/)
+  assert.match(off.message, /Pick another/)
   assert.equal(classifyHttpStatus(403, 'MiniMax Code: model DeepSeek-Flash is not available to this account').code, 'unknown')
   assert.equal(classifyHttpStatus(403, 'invalid api key').code, 'auth')
   assert.equal(classifyCliFailure('401 Unauthorized: please run codex login').code, 'auth')

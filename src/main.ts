@@ -5,6 +5,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createBridge, type BridgeHandle, type ConnectionState } from './bridge.ts'
 import { resolveWorkspaceRoot } from './context.ts'
 import { enhanceDraft } from './enhancer.ts'
+import { setLocale, t } from './i18n.ts'
 import {
   DEFAULT_SETTINGS,
   type ModelRef,
@@ -38,6 +39,8 @@ import {
   type StoredSource
 } from './settings.ts'
 
+/** Orca's language when it was last seen, for the status bar before any page connects. */
+const LOCALE_STORAGE_KEY = 'locale'
 const BUILT_IN_IDS = new Set(['magpie', 'claude', 'codex', 'agy'])
 
 function invalidParams(message: string): Error & { code: 'invalid_params' } {
@@ -140,28 +143,34 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
     if (state === 'connected') {
       await orca.host.call('statusBar.update', {
         id: 'status',
-        text: '增强',
+        text: t('增强', 'Booster'),
         icon: 'zap',
         tone: 'neutral',
-        tooltip: '提示词增强已就绪'
+        tooltip: t('提示词增强已就绪', 'Prompt Booster is ready')
       }).catch(() => {})
     } else if (state === 'no-port') {
       await orca.host.call('statusBar.update', {
         id: 'status',
-        text: '增强: 需重开',
+        text: t('增强: 需重开', 'Booster: reopen Orca'),
         icon: 'warning',
         tone: 'warning',
-        tooltip: '没有调试端口：请完全退出 Orca，再用带 --remote-debugging-port=0 的快捷方式打开'
+        tooltip: t('没有调试端口：请完全退出 Orca，再用带 --remote-debugging-port=0 的快捷方式打开', 'No debugging port. Quit Orca completely, then open it from a shortcut with --remote-debugging-port=0')
       }).catch(() => {})
     } else {
       await orca.host.call('statusBar.update', {
         id: 'status',
-        text: '增强…',
+        text: t('增强…', 'Booster…'),
         icon: 'refresh',
         tone: 'neutral',
-        tooltip: '正在连接 Orca 聊天框'
+        tooltip: t('正在连接 Orca 聊天框', 'Connecting to Orca’s chat box')
       }).catch(() => {})
     }
+  }
+
+  function useLocale(locale: unknown): void {
+    if (typeof locale !== 'string' || !setLocale(locale)) return
+    void orca.storage.set(LOCALE_STORAGE_KEY, locale).catch(() => {})
+    void updateStatusBar(connection)
   }
 
   let bridge: BridgeHandle
@@ -227,6 +236,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
 
   async function handlePageMessage(targetId: string, message: PageMessage): Promise<void> {
     if (message.type === 'ready') {
+      useLocale(message.locale)
       bridge.sendTo(targetId, currentConfigMessage())
       await refreshModelLists().catch(() => {})
       return
@@ -267,7 +277,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
         callModel: async (ref: ModelRef, input) => {
           const source = resolveSource(ref.sourceId)
           if (!source) {
-            throw new ProviderError('no-model', '找不到所选模型来源，请重新选择模型。')
+            throw new ProviderError('no-model', t('找不到所选模型来源，请重新选择模型。', 'The selected model source no longer exists. Pick a model again.'))
           }
           return callSourceModel(
             source,
@@ -289,7 +299,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
       bridge.sendTo(targetId, {
         type: 'result',
         requestId: message.requestId,
-        result: { status: 'error', code: 'unknown', message: '增强过程发生意外错误，请重试。' }
+        result: { status: 'error', code: 'unknown', message: t('增强过程发生意外错误，请重试。', 'Something went wrong. Try again.') }
       })
     } finally {
       if (inflight.get(message.requestId) === controller) {
@@ -299,6 +309,8 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
   }
 
   await loadPersisted()
+  const locale = await orca.storage.get(LOCALE_STORAGE_KEY).catch(() => null)
+  setLocale(typeof locale === 'string' ? locale : Intl.DateTimeFormat().resolvedOptions().locale)
 
   bridge = createBridgeFn({
     userDataDir,
@@ -314,7 +326,8 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
     log: (msg) => orca.log(msg)
   })
 
-  orca.panels.handle('state.get', async () => {
+  orca.panels.handle('state.get', async (input) => {
+    useLocale(input?.locale)
     await refreshBuiltIns()
     return currentPanelState()
   })
@@ -323,9 +336,9 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
 
   orca.panels.handle('source.save', async (input) => {
     const parsed = parseSourceSaveInput(input)
-    if (!parsed) throw invalidParams('模型来源参数不正确。')
+    if (!parsed) throw invalidParams(t('模型来源参数不正确。', 'The model source is not valid.'))
     if (parsed.id && BUILT_IN_IDS.has(parsed.id)) {
-      throw invalidParams('内置模型来源不能修改。')
+      throw invalidParams(t('内置模型来源不能修改。', 'Built-in sources can’t be edited.'))
     }
     let normalizedUrl = parsed.baseUrl
     if (isHttpKind(parsed.kind)) {
@@ -371,7 +384,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
 
   orca.panels.handle('source.remove', async (input) => {
     const id = typeof input?.id === 'string' ? input.id.trim() : ''
-    if (!id || BUILT_IN_IDS.has(id)) throw invalidParams('不能删除内置模型来源。')
+    if (!id || BUILT_IN_IDS.has(id)) throw invalidParams(t('不能删除内置模型来源。', 'Built-in sources can’t be removed.'))
     storedSources = storedSources.filter((s) => s.id !== id)
     await orca.storage.set(SOURCES_STORAGE_KEY, storedSources as unknown as Record<string, any>[])
     await orca.secrets.delete(secretKeyForSource(id)).catch(() => {})
@@ -391,7 +404,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
   orca.panels.handle('source.models', async (input, { signal }) => {
     const id = typeof input?.id === 'string' ? input.id.trim() : ''
     const source = resolveSource(id)
-    if (!source) return { models: [], error: '找不到该模型来源。' }
+    if (!source) return { models: [], error: t('找不到该模型来源。', 'This model source no longer exists.') }
     const result = await listModelsForSource(source, signal, fetcher)
     if (!result.error && result.models.length > 0) {
       modelCache.set(id, result.models)
@@ -403,9 +416,9 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
   const activeTests = new Map<string, ReturnType<typeof testSourceModel>>()
   orca.panels.handle('source.test', async (input, { signal }) => {
     const ref = parseModelRef(input)
-    if (!ref) return { ok: false, ms: 0, message: '请选择有效的模型来源和模型名。' }
+    if (!ref) return { ok: false, ms: 0, message: t('请选择有效的模型来源和模型名。', 'Pick a model source and a model name.') }
     const source = resolveSource(ref.sourceId)
-    if (!source) return { ok: false, ms: 0, message: '找不到该模型来源。' }
+    if (!source) return { ok: false, ms: 0, message: t('找不到该模型来源。', 'This model source no longer exists.') }
     const key = JSON.stringify([ref.sourceId, ref.model])
     const active = activeTests.get(key)
     if (active) return active

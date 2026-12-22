@@ -6,7 +6,7 @@ A prompt enhancer built for [Orca](https://github.com/stablyai/orca). It adds a 
 
 ![The three rewrite levels above a chat draft](assets/cover.png)
 
-The interface is in Chinese for now. Rewrites come back in the language of your draft. This is a community plugin, not affiliated with Stably.
+The interface follows Orca's language: Chinese when Orca is in Chinese, English otherwise. Questions and rewrites come back in the language of your draft. This is a community plugin, not affiliated with Stably.
 
 ## Three levels
 
@@ -14,11 +14,11 @@ Each press opens three cards above the chat box. Click one, press `1` `2` `3`, o
 
 | Level | What it does | Does it add anything? |
 | --- | --- | --- |
-| 轻度润色 · Light | Tidies wording, fixes typos, settles changes of mind | No |
-| 适度增强 · Medium | Makes the task, the place and the limits clear | One to three key points, only when the draft is vague |
-| 详细扩写 · Detailed | Writes a structured request, with acceptance criteria when useful | Edge cases and checks; open decisions are listed to confirm first |
+| Light | Tidies wording, fixes typos, settles changes of mind | No |
+| Medium | Makes the task, the place and the limits clear | One to three key points, only when the draft is vague |
+| Detailed | Writes a structured request, with acceptance criteria when useful | Edge cases and checks; open decisions are listed to confirm first |
 
-A short draft that is already clear stays short at every level. To always use one level, tick “以后都用这档，不再问” (don't ask again).
+A short draft that is already clear stays short at every level. To always use one level, tick “Always use this, don’t ask”.
 
 ### Before and after
 
@@ -91,15 +91,15 @@ Then quit Orca completely, tray icon included, and open it from that shortcut.
 
 ### 3. Pick a model
 
-The default is `haiku` through your local Claude Code, which works if you are signed in. To change it, use the small arrow beside the button, or the 提示词增强 panel in the right sidebar.
+The default is `haiku` through your local Claude Code, which works if you are signed in. To change it, use the small arrow beside the button, or the Prompt Booster panel in the right sidebar.
 
 ## Troubleshooting
 
-**No button, and the status bar says “增强: 需重开”.** Orca was started without the flag. A restart after an automatic update often drops it. Quit completely and use the shortcut again.
+**No button, and the status bar says “Booster: reopen Orca”.** Orca was started without the flag. A restart after an automatic update often drops it. Quit completely and use the shortcut again.
 
 **Where it doesn't work.** Terminal inputs and the mobile app. Commands that start with `/` are never rewritten.
 
-**What it costs.** Each rewrite shows the model, and the token count if the source reports one; retries are not included. The Codex and Antigravity CLIs can add more than ten thousand tokens per call; the menu marks them “开销大” (costly).
+**What it costs.** Each rewrite shows the model, and the token count if the source reports one; retries are not included. The Codex and Antigravity CLIs can add more than ten thousand tokens per call; the menu marks them “Costly”.
 
 **The button is gone after an Orca update.** The page may have changed. Please [open an issue](https://github.com/arrry-07/orca-prompt-booster/issues) with your Orca version.
 

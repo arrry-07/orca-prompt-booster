@@ -105,7 +105,7 @@ export type ErrorCode =
 export type EnhanceResult =
   | { status: 'ok'; prompt: string; model: ModelRef; tokens: number | null; usedFallback: boolean }
   | { status: 'ask'; questions: Question[] }
-  /** `message` is a finished Chinese sentence that says what to do next. */
+  /** `message` is a finished sentence in the interface language that says what to do next. */
   | { status: 'error'; code: ErrorCode; message: string }
 
 // ---------------------------------------------------------------- page <-> worker
@@ -124,7 +124,8 @@ export interface ModelOption extends ModelRef {
 }
 
 export type PageMessage =
-  | { type: 'ready' }
+  /** `locale` is Orca's language, from the page's `lang`. */
+  | { type: 'ready'; locale?: string }
   | ({ type: 'enhance' } & EnhanceRequest)
   | { type: 'cancel'; requestId: string }
   /** From the small menu beside the button. */
@@ -145,12 +146,13 @@ export interface PanelState {
 
 declare module 'orca' {
   interface PluginRequests {
-    'state.get': { input: Record<string, never>; output: PanelState }
+    /** `locale` is Orca's language; the worker has no other way to learn it. */
+    'state.get': { input: { locale?: string }; output: PanelState }
     'settings.set': { input: Partial<Settings>; output: Settings }
     /** Without `id` a new source is created. `apiKey: ''` removes the key; leaving it out keeps it. */
     'source.save': { input: { id?: string; name: string; kind: SourceKind; baseUrl: string; apiKey?: string }; output: Source }
     'source.remove': { input: { id: string }; output: { ok: true } }
-    /** `error` is a finished Chinese sentence; the person can still type a model name. */
+    /** `error` is a finished sentence; the person can still type a model name. */
     'source.models': { input: { id: string }; output: { models: string[]; error?: string } }
     'source.test': { input: ModelRef; output: { ok: boolean; ms: number; message: string } }
   }

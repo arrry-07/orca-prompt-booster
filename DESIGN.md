@@ -44,21 +44,29 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 | `src/settings.ts` | 校验存储和页面传来的数据，页面内容一律当不可信 |
 | `src/providers/` | HTTP 接口和本机命令行的模型列表与调用 |
 | `src/panel.tsx` | 设置面板 |
+| `src/i18n.ts` | 中英文切换，见第 5 节 |
 | `page/` | 注入页面的按钮、菜单和弹窗，原生 JS 和 CSS |
 | `tools/mock.html` | 照着真实输入框做的模拟页面，界面测试和截图都用它 |
 
 只用可擦除的 TypeScript 语法，Orca 和 Node 都能直接运行。
 
-## 5. 页面事实（Orca 1.4.318，2026-12-22 实测）
+## 5. 中英文
+
+- 跟随 Orca 的界面语言，不另设选项：中文显示中文，其他语言显示英文。
+- 两种文字就地写在一起：`t('中文', 'English')`。加文案时两边都要写，界面测试会检查英文界面里有没有漏下的中文。
+- 语言来源：页面读 `<html lang>`，变了立即重画；面板读 `env.locale`；后台没有接口，由页面的 `ready` 和面板的 `state.get` 告诉它，并存下来给下次启动时的状态栏用。
+- `src/prompt.ts` 是写给模型的，只有中文；模型按草稿的语言回答。
+
+## 6. 页面事实（Orca 1.4.318，2026-12-22 实测）
 
 - 目标页 `type=page`、`file:///…/renderer/index.html`。输入框是 `[data-native-chat-composer-scope]` 里的 `.ProseMirror`，属性值即聊天 id；元素上的 `.editor` 是 Tiptap 编辑器，`setContent` 后 `commands.undo()` 能还原。
 - 特殊节点：`nativeChatFileReference`、`nativeChatImageReference`、`nativeChatSkill`、`nativeChatAgentReference`、`nativeChatBotMention`、`nativeChatSideChat`；换行为段落或 `hardBreak`。
-- 工具栏 `[data-terminal][data-compact]` 里最后一个可见按钮是发送/停止键，在它前面插入按钮不会被 React 刷掉。主题类在 `<html>` 上（`light` / `dark`）。
+- 工具栏 `[data-terminal][data-compact]` 里最后一个可见按钮是发送/停止键，在它前面插入按钮不会被 React 刷掉。主题类（`light` / `dark`）和语言（`lang`）都在 `<html>` 上。
 - 聊天记录从 `[data-native-chat-root]` 的 `__reactFiber$*` 向下遍历，取最长的 `memoizedProps.messages`，只含已加载的部分。`nativeChat.readSession` 对这类会话返回 “Transcript unavailable”，用不了。
 - 网关对没开通的模型返回 403，不等于密钥错误；由 `src/providers/types.ts` 的 `modelUnavailable` 统一判断，并自动换备用。
 - `agy` 没有“不留会话”的选项，每次改写会在它的会话历史里留一条。
 
-## 6. 开发注意
+## 7. 开发注意
 
 - 界面测试会启动无头 Chrome，不要和截图同时跑，否则可能超时。单独跑约 13 秒。
 - 临时脚本和截图不要放在本目录：开发模式下会触发热重载，从本地文件夹安装时会一起复制进去。
