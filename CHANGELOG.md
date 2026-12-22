@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.2.0 — 2026-12-22
+
+First public release.
+
+- 三档增强力度：轻度润色、适度增强、详细扩写。每次点按钮时弹窗选择，也可以固定用一档。
+- 清楚的短需求只理顺语句；前两档有字数上限，不再把一句话扩成一大段。
+- 轻度润色不提问，也不读取项目信息。
+- 默认模型改为本机 Claude Code 的 `haiku`，可在面板里换。
+
+*Three rewrite levels, picked in a popup before each rewrite. Clear short drafts stay short. The light level asks nothing and reads nothing from the project.*

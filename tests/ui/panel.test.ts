@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mount, mockHost } from 'orca/testing'
+import * as panel from '../../src/panel.tsx'
+import { DEFAULT_SETTINGS, type PanelState, type Source } from '../../src/protocol.ts'
+
+const source = (patch: Partial<Source> & Pick<Source, 'id' | 'name' | 'kind'>): Source => ({ builtIn: false, hasKey: false, available: true, costly: false, ...patch })
+const SOURCES = [
+  source({ id: 'magpie', name: 'Magpie', kind: 'openai', builtIn: true }),
+  source({ id: 'codex', name: 'Codex', kind: 'cli-codex', builtIn: true, costly: true }),
+  source({ id: 'r1', name: '中转站', kind: 'openai', baseUrl: 'https://relay.example.com/v1', hasKey: true })
+]
+
+// Two models that the mocked list below offers.
+const SETTINGS = { ...DEFAULT_SETTINGS, primary: { sourceId: 'magpie', model: 'group/minimax-m4' }, fallback: { sourceId: 'magpie', model: 'auto/deepseek-v4.1-flash' } }
+
+async function open(patch: Partial<PanelState> = {}) {
+  const calls: [string, any][] = []
+  let data: PanelState = { settings: SETTINGS, sources: SOURCES, connection: 'connected', ...patch }
+  const record = <T>(name: string, answer: (input: any) => T) => (input: any) => (calls.push([name, input]), answer(input))
+  const host = mockHost({
+    requests: {
+      'state.get': () => data,
+      'settings.set': record('settings.set', (input) => (data = { ...data, settings: { ...data.settings, ...input } }).settings),
+      'source.save': record('source.save', (input) => source({ ...input, id: input.id ?? 'new' })),
+      'source.remove': record('source.remove', () => ({ ok: true as const })),
+      'source.models': record('source.models', () => ({ models: ['group/minimax-m4', 'auto/deepseek-v4.1-flash'] })),
+      'source.test': record('source.test', () => ({ ok: true, ms: 1234, message: '连接正常' }))
+    }
+  })
+  const view = await mount(panel, { host })
+  const sent = (name: string) => calls.filter(([n]) => n === name).map(([, input]) => input)
+  return { view, sent }
+}
+
+function clean(view: Awaited<ReturnType<typeof mount>>) {
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+}
+
+test('pick a model source, then a model, and test it', async () => {
+  const { view, sent } = await open()
+  assert.equal(view.find({ text: /托盘图标/ }), null)
+  await view.select({ label: '主用来源' }, 'r1')
+  assert.deepEqual(sent('settings.set'), [])
+  await view.select({ label: '主用模型' }, 'auto/deepseek-v4.1-flash')
+  assert.deepEqual(sent('settings.set'), [{ primary: { sourceId: 'r1', model: 'auto/deepseek-v4.1-flash' } }])
+  await view.press({ type: 'Button', text: '测试连接' })
+  assert.deepEqual(sent('source.test'), [{ sourceId: 'r1', model: 'auto/deepseek-v4.1-flash' }])
+  assert.ok(view.find({ text: /连接正常（1\.2 秒）/ }))
+  await view.select({ label: '备用来源' }, 'none')
+  assert.deepEqual(sent('settings.set').at(-1), { fallback: null })
+  clean(view)
+})
+
+test('what goes along with the draft', async () => {
+  const { view, sent } = await open()
+  await view.select({ label: '设置分类' }, 'context')
+  await view.select({ label: '增强力度' }, 'light')
+  await view.select({ label: '带上聊天记录' }, 'always')
+  await view.toggle({ type: 'Switch', label: '带上全局规则' })
+  await view.type({ label: '快捷键' }, 'ctrl+shift+k', { replace: true })
+  await view.press({ type: 'Button', text: '保存快捷键' })
+  await view.type({ label: '快捷键' }, '', { replace: true })
+  await view.press({ type: 'Button', text: '保存快捷键' })
+  await view.type({ label: '额外要求' }, '写短一点')
+  await view.press({ type: 'Button', text: '保存要求' })
+  assert.deepEqual(sent('settings.set'), [{ level: 'light' }, { history: 'always' }, { globalRules: true }, { hotkey: 'Ctrl+Shift+K' }, { hotkey: '' }, { instructions: '写短一点' }])
+  clean(view)
+})
+
+test('add, edit and remove a source; the key is write-only', async () => {
+  const { view, sent } = await open()
+  await view.select({ label: '设置分类' }, 'sources')
+  await view.press({ type: 'Button', text: '添加来源' })
+  await view.type({ label: '名称' }, ' 免费接口 ')
+  await view.type({ label: '接口地址' }, 'https://free.example.com/v1')
+  await view.type({ label: '密钥' }, 'sk-test')
+  await view.press({ type: 'Button', text: '保存' })
+  assert.deepEqual(sent('source.save'), [{ name: '免费接口', kind: 'openai', baseUrl: 'https://free.example.com/v1', apiKey: 'sk-test' }])
+
+  await view.toggle({ type: 'Collapsible', label: '中转站' })
+  await view.press({ type: 'Button', text: '修改' })
+  assert.equal(view.valueOf({ label: '密钥' }), '')
+  await view.press({ type: 'Button', text: '保存' })
+  assert.equal('apiKey' in sent('source.save')[1], false)
+  await view.press({ type: 'Button', text: '修改' })
+  await view.press({ type: 'Button', text: '删除已存密钥' })
+  assert.equal(sent('source.save')[2].apiKey, '')
+
+  await view.press({ type: 'Button', text: '删除' })
+  assert.deepEqual(sent('source.remove'), [])
+  await view.press({ type: 'Button', text: '确认删除' })
+  assert.deepEqual(sent('source.remove'), [{ id: 'r1' }])
+  clean(view)
+})
+
+test('without a DevTools port it says how to reopen Orca', async () => {
+  const { view } = await open({ connection: 'no-port' })
+  assert.ok(view.find({ text: /--remote-debugging-port=0/ }))
+  clean(view)
+})
+
+test('selecting the current model or effort repeatedly does not resubmit settings', async () => {
+  const { view, sent } = await open()
+  for (let index = 0; index < 30; index++) {
+    await view.select({ label: '主用模型' }, SETTINGS.primary!.model)
+    await view.select({ label: '思考强度' }, SETTINGS.effort)
+  }
+  assert.deepEqual(sent('settings.set'), [])
+  assert.equal(sent('source.models').length, 1)
+  clean(view)
+})
+
+test('a late connection response stays with its original model', async () => {
+  let finish!: () => void
+  const hold = new Promise<void>((resolve) => { finish = resolve })
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ settings: SETTINGS, sources: SOURCES, connection: 'connected' as const }),
+      'settings.set': (patch) => ({ ...SETTINGS, ...patch }),
+      'source.models': () => ({ models: ['group/minimax-m4', 'other'] }),
+      'source.test': async () => {
+        await hold
+        return { ok: true, ms: 100, message: '旧模型连接正常' }
+      }
+    }
+  })
+  const view = await mount(panel, { host })
+  const button = { type: 'Button', text: '测试连接' } as const
+  const checking = view.press(button)
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(view.find(button)?.disabled, true)
+    const switching = view.select({ label: '主用模型' }, 'other')
+    finish()
+    await Promise.all([checking, switching])
+    assert.equal(view.valueOf({ label: '主用模型' }), 'other')
+    assert.equal(view.find(button)?.disabled, false)
+    assert.equal(view.find({ text: /旧模型连接正常/ }), null)
+    clean(view)
+  } finally {
+    finish()
+    await checking
+    await view.unmount()
+  }
+})

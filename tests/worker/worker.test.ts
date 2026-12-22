@@ -1,0 +1,300 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { createBridge, type ConnectionState } from '../../src/bridge.ts'
+import { findPort, type CdpClient, type Target } from '../../src/cdp.ts'
+import { activateWithOptions, deactivate } from '../../src/main.ts'
+import { BINDING, PAGE_GLOBAL, type PageMessage, type WorkerMessage } from '../../src/protocol.ts'
+import { parsePageMessage } from '../../src/settings.ts'
+
+test('parsePageMessage validates untrusted page payloads strictly', () => {
+  assert.equal(parsePageMessage('not-json'), null)
+  assert.equal(parsePageMessage({ type: 'unknown' }), null)
+  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: -1, turns: [] }), null)
+  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'ask', placeholders: 0, turns: [] }), null)
+  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: 0, turns: [] })?.type, 'enhance')
+  assert.equal(parsePageMessage({ type: 'set', settings: { level: 'huge' } }), null)
+  assert.deepEqual(parsePageMessage({ type: 'set', settings: { level: 'ask' } }), { type: 'set', settings: { level: 'ask' } })
+  assert.equal(parsePageMessage({ type: 'set', settings: { projectContext: false } }), null)
+  const validSet = parsePageMessage(JSON.stringify({ type: 'set', settings: { history: 'always', historyTurns: 99 } }))
+  assert.deepEqual(validSet, { type: 'set', settings: { history: 'always', historyTurns: 20 } })
+})
+
+test('findPort returns null when recorded DevToolsActivePort is dead and no fallback pid is live', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-port-'))
+  try {
+    writeFileSync(join(dir, 'DevToolsActivePort'), '1\n/devtools/browser/dead\n', 'utf8')
+    const port = await findPort(dir, 999999)
+    assert.equal(port, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('bridge injects into renderer pages, handles new windows, reconnects on close, and calls dispose() on stop', async () => {
+  const scripts: string[] = []
+  const bindingHandlers: Array<(event: any) => void> = []
+  const closeHandlers: Array<() => void> = []
+  const messages: PageMessage[] = []
+  const statuses: ConnectionState[] = []
+  let disposeCalled = 0
+
+  const makeClient = (): CdpClient => ({
+    async send<T = any>(method: string, params?: object) {
+      const p = params as Record<string, unknown> | undefined
+      if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'id-1' } as T
+      if (method === 'Runtime.evaluate') {
+        const expr = String(p?.expression ?? '')
+        if (expr.includes('dispose')) disposeCalled += 1
+        scripts.push(expr)
+      }
+      return {} as T
+    },
+    on(event, handler) {
+      if (event === 'Runtime.bindingCalled') bindingHandlers.push(handler)
+    },
+    onClose(handler) {
+      closeHandlers.push(handler)
+    },
+    close() {}
+  })
+
+  const targets: Target[] = [
+    { id: 't1', type: 'page', title: 'Orca', url: 'file:///C:/Apps/Orca/renderer/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1:9999/1' },
+    { id: 'skip', type: 'iframe', title: 'Other', url: 'https://example.com', webSocketDebuggerUrl: 'ws://127.0.0.1:9999/2' }
+  ]
+
+  const bridge = createBridge({
+    userDataDir: 'unused',
+    pageDir: 'unused',
+    onMessage: (_id, msg) => messages.push(msg),
+    onStatus: (s) => statuses.push(s),
+    log: () => {},
+    findPortFn: async () => 9999,
+    listTargetsFn: async () => targets,
+    connectFn: async () => makeClient(),
+    readAssetsFn: async () => ({ css: '.pb{}', js: 'window.__ok=1;' }),
+    backoffBaseMs: 20,
+    backoffMaxMs: 60,
+    scanIntervalMs: 5000
+  })
+
+  bridge.start()
+  await new Promise((r) => setTimeout(r, 40))
+  assert.ok(statuses.includes('connected'))
+  assert.ok(scripts.some((s) => s.includes('.pb{}') && s.includes('window.__ok=1;')))
+
+  bindingHandlers[0]?.({ name: BINDING, payload: JSON.stringify({ type: 'ready' }) })
+  bindingHandlers[0]?.({ name: BINDING, payload: '{"bad":true}' })
+  assert.deepEqual(messages, [{ type: 'ready' }])
+
+  // Simulate disconnect and ensure status drops to connecting
+  closeHandlers[0]?.()
+  await new Promise((r) => setTimeout(r, 80))
+  assert.ok(statuses.includes('connecting'))
+
+  await bridge.stop()
+  assert.ok(disposeCalled >= 1)
+})
+
+test('worker keeps secrets strictly in orca.secrets, updates status bar on no-port, and cancels enhance', async () => {
+  const apiKey = 'sk-never-leak-this-secret-987654321'
+  const hooks: {
+    onMessage?: (targetId: string, msg: PageMessage) => void
+    onStatus?: (state: ConnectionState) => void
+  } = {}
+  const sent: WorkerMessage[] = []
+
+  const fakeFetch: typeof fetch = async (url) => {
+    if (String(url).endsWith('/models')) {
+      return new Response(JSON.stringify({ data: [{ id: 'group/minimax-m4' }] }), { status: 200 })
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"status":"ok","prompt":"done"}' }, finish_reason: 'stop' }],
+      usage: { total_tokens: 12 }
+    }), { status: 200 })
+  }
+
+  const host = mockHost()
+  const worker = await mountWorker(
+    {
+      default: (orca) =>
+        activateWithOptions(orca, {
+          fetcher: fakeFetch,
+          detectBuiltInsFn: async () => ({ magpie: { available: true, models: ['group/minimax-m4'] }, claude: false, codex: false, agy: false }),
+          createBridgeFn: (opts) => {
+            hooks.onMessage = opts.onMessage
+            hooks.onStatus = opts.onStatus
+            return {
+              start() {
+                opts.onStatus('no-port')
+              },
+              async stop() {},
+              broadcast(msg) {
+                sent.push(msg)
+              },
+              sendTo(_id, msg) {
+                sent.push(msg)
+              }
+            }
+          }
+        }),
+      deactivate
+    },
+    { host }
+  )
+
+  const statusUpdates = host.callsOf('statusBar.update')
+  assert.ok(statusUpdates.some((c) => JSON.stringify(c).includes('--remote-debugging-port=0')))
+
+  const saved = await worker.request('source.save', {
+    name: 'My Relay',
+    kind: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    apiKey
+  })
+  assert.equal(saved.hasKey, true)
+  assert.ok(!JSON.stringify(saved).includes(apiKey))
+  assert.ok(!JSON.stringify(host.data().storage).includes(apiKey))
+  assert.equal(host.data().secrets[`key:${saved.id}`], apiKey)
+
+  // Editing keeps the key on the same host; another host never receives it.
+  const edit = { id: saved.id, name: 'My Relay', kind: 'openai' as const }
+  assert.equal((await worker.request('source.save', { ...edit, baseUrl: 'https://api.example.com/v2' })).hasKey, true)
+  assert.equal((await worker.request('source.save', { ...edit, baseUrl: 'https://other.example.net/v1' })).hasKey, false)
+  assert.equal(host.data().secrets[`key:${saved.id}`], undefined)
+  await worker.request('source.save', { ...edit, baseUrl: 'https://api.example.com/v1', apiKey })
+
+  const state = await worker.request('state.get', {})
+  assert.ok(!JSON.stringify(state).includes(apiKey))
+  assert.equal(state.connection, 'no-port')
+
+  // Opening the in-chat menu loads the models of every source, not just the ones in use.
+  hooks.onMessage?.('t1', { type: 'ready' })
+  await new Promise((r) => setTimeout(r, 40))
+  const menu = sent.filter((m) => m.type === 'config').at(-1)
+  assert.ok(menu?.type === 'config' && menu.models.some((m) => m.sourceId === saved.id && m.model === 'group/minimax-m4'))
+
+  // Verify cancel message never leaks draft to logs
+  const draftText = 'MY_PRIVATE_DRAFT_TOKEN_XYZ'
+  hooks.onMessage?.('t1', {
+    type: 'enhance',
+    requestId: 'r-cancel',
+    level: 'medium',
+    draft: draftText,
+    placeholders: 0,
+    turns: []
+  })
+  hooks.onMessage?.('t1', { type: 'cancel', requestId: 'r-cancel' })
+  await new Promise((r) => setTimeout(r, 40))
+
+  assert.ok(!worker.logs.some((line) => line.includes(draftText)))
+  assert.ok(!worker.logs.some((line) => line.includes(apiKey)))
+  assert.deepEqual(worker.refusals, [])
+
+  hooks.onStatus?.('connected')
+  await worker.deactivate()
+  assert.ok(PAGE_GLOBAL.length > 0)
+})
+
+test('CLI checks mount the worker without connecting to the real desktop or probing providers', async () => {
+  const host = mockHost()
+  let requests = 0
+  const worker = await mountWorker({
+    default: (orca) => activateWithOptions(orca, {
+      fetcher: async () => { requests++; throw new Error('unexpected provider probe') }
+    }),
+    deactivate
+  }, { host })
+  try {
+    const state = await worker.request('state.get', {})
+    assert.equal(state.connection, 'no-port')
+    assert.equal(host.callsOf('statusBar.update').length, 0)
+    assert.equal(requests, 0)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('bursting model and menu edits merge without redundant writes or broadcasts', async () => {
+  const host = mockHost()
+  let receive!: (targetId: string, msg: PageMessage) => void
+  const configs: WorkerMessage[] = []
+  const worker = await mountWorker({
+    default: (orca) => activateWithOptions(orca, {
+      createBridgeFn: (opts) => {
+        receive = opts.onMessage
+        return { start() {}, async stop() {}, sendTo() {}, broadcast(msg) { configs.push(msg) } }
+      }
+    }),
+    deactivate
+  }, { host })
+  try {
+    const initial = await worker.request('state.get', {})
+    const writes = () => host.callsOf('storage.set').length
+    const before = writes()
+    const sent = configs.length
+    await Promise.all(Array.from({ length: 30 }, () => worker.request('settings.set', { primary: initial.settings.primary })))
+    assert.equal(writes(), before)
+    assert.equal(configs.length, sent)
+
+    const requests = Array.from({ length: 30 }, (_, index) =>
+      worker.request('settings.set', { primary: { sourceId: 'magpie', model: 'test/' + index } })
+    )
+    receive('test', { type: 'set', settings: { historyTurns: 12 } })
+    await Promise.all(requests)
+    const { settings } = await worker.request('state.get', {})
+    assert.equal(settings.primary?.model, 'test/29')
+    assert.equal(settings.historyTurns, 12)
+    assert.deepEqual(settings.fallback, initial.settings.fallback)
+    assert.equal(writes(), before + 1)
+    assert.equal(configs.length, sent + 1)
+    assert.deepEqual(host.data().storage.settings, settings)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('failed settings writes leave the committed model intact and can be retried', async () => {
+  const host = mockHost({ results: { 'storage.set': () => { throw new Error('write failed') } } })
+  const worker = await mountWorker({ default: (orca) => activateWithOptions(orca), deactivate }, { host })
+  try {
+    const initial = await worker.request('state.get', {})
+    const patch = { primary: { sourceId: 'magpie', model: 'test/new' } }
+    await assert.rejects(worker.request('settings.set', patch))
+    assert.deepEqual((await worker.request('state.get', {})).settings, initial.settings)
+    host.respond('storage.set', { ok: true })
+    assert.deepEqual((await worker.request('settings.set', patch)).primary, patch.primary)
+    assert.equal(host.callsOf('storage.set').length, 2)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('only overlapping connection tests for the same source and model share a call', async () => {
+  let calls = 0
+  const host = mockHost()
+  const worker = await mountWorker({
+    default: (orca) => activateWithOptions(orca, {
+      detectBuiltInsFn: async () => ({ magpie: { available: true, models: ['a', 'b'] }, claude: false, codex: false, agy: false }),
+      fetcher: async () => {
+        calls++
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return Response.json({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] })
+      }
+    }),
+    deactivate
+  }, { host })
+  try {
+    await worker.request('state.get', {})
+    const check = (model: string) => worker.request('source.test', { sourceId: 'magpie', model })
+    const replies = await Promise.all([...Array.from({ length: 8 }, () => check('a')), check('b')])
+    assert.ok(replies.every((reply) => reply.ok))
+    assert.equal(calls, 2)
+    assert.ok((await check('a')).ok)
+    assert.equal(calls, 3)
+  } finally {
+    await worker.deactivate()
+  }
+})
