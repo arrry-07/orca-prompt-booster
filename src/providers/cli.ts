@@ -300,7 +300,7 @@ export async function callCliCompletion(options: {
 }): Promise<CompletionOutput> {
   const binary = options.binaryPath ?? (await findCliBinary(options.kind))
   if (!binary) {
-    throw new ProviderError('network', t(`未在本机找到 ${binaryName(options.kind)} 命令。`, `The ${binaryName(options.kind)} command was not found on this computer.`))
+    throw new ProviderError('network', t(`这台电脑上没找到 ${binaryName(options.kind)} 命令。装好它，或点按钮旁的小箭头换一个模型。`, `The ${binaryName(options.kind)} command was not found on this computer. Install it, or pick another model with the arrow beside the button.`))
   }
   const tempDir = await mkdtemp(join(tmpdir(), 'pb-cli-'))
   try {
