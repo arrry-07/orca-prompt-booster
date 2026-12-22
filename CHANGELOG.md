@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-22
+
+- When a local CLI such as Claude Code is missing, the message now says how to pick another model.
+- The README explains why this plugin is not in Orca's community catalog.
+- 本机没装对应命令行时，提示里会说明怎么换模型；README 说明了为什么不在官方社区目录里。
+
 ## 0.3.0 — 2026-12-22
 
 - English interface. The button, popups, menu, settings panel, status bar and messages follow Orca's language: Chinese when Orca is in Chinese, English otherwise.

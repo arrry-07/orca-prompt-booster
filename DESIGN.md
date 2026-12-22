@@ -9,7 +9,8 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 - 端口：先读用户数据目录里的 `DevToolsActivePort`；失效时在 Windows 上查 Orca 进程监听的端口（`src/cdp.ts`）。
 - 没有端口：状态栏提示怎么重开，不自动重启 Orca。
 - 页面刷新、新开窗口后自动重新注入；断线自动重连，失败间隔逐步拉长（`src/bridge.ts`）。
-- Orca 如果开放了输入框扩展点，应改用官方接口并去掉调试端口。
+- 进不了官方社区目录：审核明确不收“经调试端口向 Orca 页面注入代码”的插件（先例：NULL-mat/orca-fx#1、La5zY/orca-multi-harness-hub#1）。不要改写代码去绕过检查，仓库也不加 `orca-plugin` 主题。
+- 官方接口目前读不到也写不了聊天草稿。盯着 stablyai/orca#44069 和 #48817；一旦开放就改用官方接口、去掉调试端口，再加上主题申请收录。
 
 ## 2. 交互
 
@@ -71,4 +72,4 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 - 界面测试会启动无头 Chrome，不要和截图同时跑，否则可能超时。单独跑约 13 秒。
 - 临时脚本和截图不要放在本目录：开发模式下会触发热重载，从本地文件夹安装时会一起复制进去。
 - 同时启用本地版和仓库版会互相替换按钮，只启用一个。
-- 发布：改 `orca-plugin.json` 的 `version` 和 `CHANGELOG.md` → 测试 → 提交 → 推送同名标签 `vX.Y.Z`。社区目录会自动收录新标签；已收录的标签不能移动。
+- 发布：改 `orca-plugin.json` 的 `version` 和 `CHANGELOG.md` → 测试 → 提交 → 推送同名标签 `vX.Y.Z`。`orca plugin install` 和自动更新都认最新的标签，发过的标签不要移动。

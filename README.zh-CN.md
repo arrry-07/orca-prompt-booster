@@ -79,12 +79,16 @@ https://github.com/arrry-07/orca-prompt-booster
 orca plugin install arrry-07/orca-prompt-booster
 ```
 
+在 Orca 的社区目录里搜不到它：目录规定，收录的插件不能往 Orca 自己的页面里加代码，而目前只有这样才能在聊天框里放按钮。
+
 ### 2. 让 Orca 带调试端口启动
 
 Orca 目前没有给插件开放聊天输入框，所以这个插件通过 Electron 自带的调试端口，把按钮加到页面上。它不修改 Orca 的任何文件，但需要你在启动时加一个参数：`--remote-debugging-port=0`。
 
 > [!WARNING]
 > 打开后，**这台电脑上的任何程序**都能通过这个端口读取和操作 Orca 窗口，包括聊天内容。端口只监听本机（127.0.0.1），外网连不进来。多人共用的电脑不建议使用；不能接受就不要装。
+
+等 Orca 向插件开放聊天输入框（[stablyai/orca#44069](https://github.com/stablyai/orca/issues/44069)），这个插件会改用官方接口，不再需要这个参数。
 
 - **Windows**：右键 Orca 快捷方式 → 属性 → 在“目标”末尾加一个空格和 `--remote-debugging-port=0`。
 - **macOS**（未实测）：`open -a Orca --args --remote-debugging-port=0`

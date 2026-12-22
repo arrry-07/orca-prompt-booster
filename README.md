@@ -76,12 +76,16 @@ Or use the command line. The first run lists the access it asks for and prints t
 orca plugin install arrry-07/orca-prompt-booster
 ```
 
+You won't find it in Orca's community catalog. Listed plugins may not add code to Orca's own page, and today that is the only way to put a button in the chat box.
+
 ### 2. Start Orca with a debugging port
 
 Orca has no plugin API for the chat box yet, so this plugin adds its button through Electron's own debugging port. It changes none of Orca's files, but Orca has to be started with `--remote-debugging-port=0`.
 
 > [!WARNING]
 > While the port is open, **any program on this computer** can use it to read and control the Orca window, chats included. It listens on 127.0.0.1 only, so other machines can't reach it. Avoid it on a shared computer, and skip this plugin if that trade-off isn't acceptable to you.
+
+If Orca opens the chat box to plugins ([stablyai/orca#44069](https://github.com/stablyai/orca/issues/44069)), this plugin will move to that and drop the flag.
 
 - **Windows:** right-click the Orca shortcut → Properties → add a space and `--remote-debugging-port=0` to the end of Target.
 - **macOS** (untested): `open -a Orca --args --remote-debugging-port=0`
