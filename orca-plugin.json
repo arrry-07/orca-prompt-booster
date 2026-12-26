@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "prompt-booster",
   "name": "Prompt Booster · 提示词增强",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "A button beside Send that rewrites your draft in place for clarity, with one-click undo. It never sends. 在发送键旁加一个增强按钮：点一下把草稿原地整理清楚，可一键还原，从不自动发送。",
   "author": { "name": "arrry-07", "url": "https://github.com/arrry-07" },
   "license": "MIT",
