@@ -127,6 +127,7 @@ export interface ModelProfilesSnapshot {
   path: string
   loaded: boolean
   source?: 'ssot' | 'builtin'
+  updated?: string
   profiles: ModelProfileSummary[]
 }
 
@@ -191,6 +192,7 @@ declare module 'orca' {
     /** `error` is a finished sentence; the person can still type a model name. */
     'source.models': { input: { id: string }; output: { models: string[]; error?: string } }
     'source.test': { input: ModelRef; output: { ok: boolean; ms: number; message: string } }
+    'profiles.reload': { input: Record<string, never>; output: PanelState }
   }
   interface PluginPanelEvents {
     'state.changed': PanelState

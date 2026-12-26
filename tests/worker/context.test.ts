@@ -1,7 +1,8 @@
+import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, test } from 'orca/testing'
+import { test } from 'node:test'
 import {
   MAX_GLOBAL_RULES_CHARS,
   MAX_PROJECT_RULES_CHARS,
@@ -16,15 +17,47 @@ import {
 test('redactSensitiveText masks common secrets and runtime API keys', () => {
   const raw = [
     'OPENAI_API_KEY=sk-1234567890abcdefghijklmnop',
+    'STRIPE=sk_live_1234567890abcdef1234',
+    'STRIPE_RESTRICTED=rk_live_1234567890abcdef1234',
+    'GITLAB=glpat-1234567890abcdefghij',
+    'HF=hf_1234567890abcdefghijklmnop',
+    'NPM=npm_1234567890abcdefghijklmnop',
+    'PYPI=pypi-1234567890abcdefghijklmnop',
+    'SENDGRID=SG.abcdefghijklmnop12.qrstuvwxyz12345678',
+    'GROQ=gsk_1234567890abcdefghijklmnop',
+    'SharedAccessKey=azureSecretValue123456==',
+    'AccountKey=storageKeySecret987654==',
+    'signing_key=mySigningSecretValue',
+    'encryption_key=myEncryptionSecretValue',
+    'db_pwd=myDbPassword123',
+    'pass=inlinePassValue',
     'Authorization: Bearer my.secret.token-value',
     'customKey=super-secret-value-9999',
     'https://admin:pass123@example.com/api'
   ].join('\n')
   const out = redactSensitiveText(raw, ['super-secret-value-9999'])
-  assert.ok(!out.includes('sk-1234567890abcdefghijklmnop'))
-  assert.ok(!out.includes('my.secret.token-value'))
-  assert.ok(!out.includes('super-secret-value-9999'))
-  assert.ok(!out.includes('pass123'))
+  for (const leaked of [
+    'sk-1234567890abcdefghijklmnop',
+    'sk_live_1234567890abcdef1234',
+    'rk_live_1234567890abcdef1234',
+    'glpat-1234567890abcdefghij',
+    'hf_1234567890abcdefghijklmnop',
+    'npm_1234567890abcdefghijklmnop',
+    'pypi-1234567890abcdefghijklmnop',
+    'SG.abcdefghijklmnop12.qrstuvwxyz12345678',
+    'gsk_1234567890abcdefghijklmnop',
+    'azureSecretValue123456==',
+    'storageKeySecret987654==',
+    'mySigningSecretValue',
+    'myEncryptionSecretValue',
+    'myDbPassword123',
+    'inlinePassValue',
+    'my.secret.token-value',
+    'super-secret-value-9999',
+    'pass123'
+  ]) {
+    assert.ok(!out.includes(leaked), `Expected secret to be redacted: ${leaked}`)
+  }
   assert.ok(out.includes('[REDACTED]'))
 })
 

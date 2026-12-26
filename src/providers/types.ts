@@ -1,3 +1,4 @@
+import { redactSensitiveText } from '../context.ts'
 import { t } from '../i18n.ts'
 import type { Effort, ErrorCode, SourceKind } from '../protocol.ts'
 
@@ -52,11 +53,9 @@ export interface ListModelsOutput {
 }
 
 export function sanitizeProviderText(raw: string, apiKey = ''): string {
-  let msg = raw.replace(/[\r\n]+/g, ' ').trim()
-  const key = apiKey.trim()
-  if (key.length >= 4) msg = msg.replaceAll(key, '[REDACTED]')
-  msg = msg.replace(/sk-[A-Za-z0-9_-]{16,}/g, '[REDACTED_SECRET]')
-  return msg.slice(0, 260)
+  const flat = raw.replace(/[\r\n]+/g, ' ').trim()
+  const extras = apiKey.trim().length >= 4 ? [apiKey.trim()] : []
+  return redactSensitiveText(flat, extras).slice(0, 260)
 }
 
 /** A gateway answers 403 or 404 for a model that is merely switched off; that is not a login problem. */

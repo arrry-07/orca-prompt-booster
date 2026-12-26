@@ -314,12 +314,19 @@ export async function callHttpCompletion(options: {
     let response = await attempt()
     for (let retries = 0; retries < 2 && !response.ok && (response.status === 400 || response.status === 422); retries++) {
       const rawErr = await response.text().catch(() => '')
+      const mentionsTemp = /temperature/i.test(rawErr)
+      const mentionsEffortParam = /reasoning_effort|thinkingConfig|thinking_level|thinking_budget|\beffort\b/i.test(rawErr)
+      if (includeTemperature && mentionsTemp && !mentionsEffortParam) {
+        includeTemperature = false
+        response = await attempt()
+        continue
+      }
       if (includeEffort && /reasoning|thinking|effort|unsupported|unknown.*param/i.test(rawErr)) {
         includeEffort = false
         response = await attempt()
         continue
       }
-      if (includeTemperature && /temperature/i.test(rawErr)) {
+      if (includeTemperature && mentionsTemp) {
         includeTemperature = false
         response = await attempt()
         continue

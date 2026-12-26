@@ -1,7 +1,8 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, test } from 'orca/testing'
+import { test } from 'node:test'
 import {
   buildEnhancementMessages,
   enhanceDraft,
@@ -11,7 +12,15 @@ import {
   validatePlaceholders
 } from '../../src/enhancer.ts'
 import { systemPrompt } from '../../src/prompt.ts'
-import { loadModelProfiles, matchTargetModelProfile, resolveTargetModelProfile, summarizeModelProfiles } from '../../src/model-profiles.ts'
+import {
+  BUILTIN_MODEL_PROFILES_DATA,
+  clearProfilesCache,
+  loadModelProfiles,
+  matchTargetModelProfile,
+  resolveTargetModelProfile,
+  summarizeModelProfiles,
+  SYNCED_PROFILES_UPDATED
+} from '../../src/model-profiles.ts'
 import { DEFAULT_SETTINGS, type EnhanceRequest, type ModelRef } from '../../src/protocol.ts'
 import { parsePageMessage, sanitizeSettings } from '../../src/settings.ts'
 import { ProviderError } from '../../src/providers/types.ts'
@@ -303,9 +312,22 @@ test('a lost marker is retried once with an English reminder, then falls back', 
   const fixed = await run(['丢了', '参考 ⟦1⟧ 修改'])
   assert.equal(fixed.result.status, 'ok')
   assert.deepEqual(fixed.calls, [{ model: PRIMARY.model, reminded: false }, { model: PRIMARY.model, reminded: true }])
-  const failed = await run(['丢了', '⟦1⟧⟦1⟧', '又丢了'])
+  const failed = await run(['丢了', '⟦1⟧⟦1⟧', '又丢了', '还是丢了'])
   assert.equal(failed.result.status === 'error' && failed.result.code, 'placeholders')
-  assert.deepEqual(failed.calls.map((call) => call.model), [PRIMARY.model, PRIMARY.model, FALLBACK.model])
+  assert.deepEqual(failed.calls, [
+    { model: PRIMARY.model, reminded: false },
+    { model: PRIMARY.model, reminded: true },
+    { model: FALLBACK.model, reminded: false },
+    { model: FALLBACK.model, reminded: true }
+  ])
+  const recoveredOnFallback = await run(['丢了', '⟦1⟧⟦1⟧', '又丢了', '回退重试保留 ⟦1⟧'])
+  assert.equal(recoveredOnFallback.result.status, 'ok')
+  assert.deepEqual(recoveredOnFallback.calls, [
+    { model: PRIMARY.model, reminded: false },
+    { model: PRIMARY.model, reminded: true },
+    { model: FALLBACK.model, reminded: false },
+    { model: FALLBACK.model, reminded: true }
+  ])
 })
 
 test('matches target-model profiles from built-in defaults or SSOT and injects model-specific rewrite rules', () => {
@@ -449,4 +471,148 @@ test('strictly avoids cross-family misrouting, honors fallback/forced/off modes 
     resolveTargetModelProfile({ targetModel: 'GPT-5 Turbo', draft: '修接口', profilesPath: missingPath }).profile,
     null
   )
+})
+
+test('v3 style_rules vs guardrail_rules separation, language selection, and light/preserveFormat precedence', () => {
+  const missingPath = join(tmpdir(), 'nonexistent-model-profiles-v3.json')
+  assert.equal(SYNCED_PROFILES_UPDATED, '2026-12-26')
+  assert.equal(BUILTIN_MODEL_PROFILES_DATA.length, 9)
+
+  // Chinese draft with appendModelConstraints: true injects Chinese style + guardrail rules.
+  const zhWithGuardrail = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
+  })
+  assert.match(zhWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
+  assert.match(zhWithGuardrail.system, /不要过度思考/)
+  assert.match(zhWithGuardrail.system, /Precedence: rewrite intensity \(`light`\) and format preservation \(`preserveFormat: true`\)/)
+
+  // appendModelConstraints: false physically omits guardrail_rules text completely.
+  const zhWithoutGuardrail = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: false }
+  })
+  assert.match(zhWithoutGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
+  assert.doesNotMatch(zhWithoutGuardrail.system, /不要过度思考/)
+  assert.doesNotMatch(zhWithoutGuardrail.system, /Do not overthink/)
+  assert.match(zhWithoutGuardrail.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
+
+  // Pure English draft selects English style_rules and guardrail_rules (no Chinese style/guardrail rules).
+  const enWithGuardrail = buildEnhancementMessages({
+    req: makeReq({ draft: 'Fix the login race condition in src/auth.ts', targetModel: 'DeepSeek V4.1 Flash, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
+  })
+  assert.match(enWithGuardrail.system, /Target model: DeepSeek-V4\.1-Flash/)
+  assert.match(enWithGuardrail.system, /Do not overthink/)
+  assert.doesNotMatch(enWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
+
+  const enWithoutGuardrail = buildEnhancementMessages({
+    req: makeReq({ draft: 'Fix the login race condition in src/auth.ts', targetModel: 'DeepSeek V4.1 Flash, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: false }
+  })
+  assert.match(enWithoutGuardrail.system, /Target model: DeepSeek-V4\.1-Flash/)
+  assert.doesNotMatch(enWithoutGuardrail.system, /Do not overthink/)
+  assert.doesNotMatch(enWithoutGuardrail.system, /不要过度思考/)
+})
+
+test('explicit draft matching handles positive mentions, avoids homonym false positives, and picks last mention', () => {
+  const missingPath = join(tmpdir(), 'nonexistent-model-profiles-explicit.json')
+  const profiles = loadModelProfiles(missingPath, true)
+
+  // Positive explicit mention (also verifies linear optional groups in explicit_draft_patterns were not dropped).
+  assert.equal(matchTargetModelProfile('', '给 DeepSeek 写一段排障提示词', profiles)?.id, 'deepseek-v4.1-flash')
+  assert.equal(matchTargetModelProfile('', 'Write a refactoring prompt for DeepSeek', profiles)?.id, 'deepseek-v4.1-flash')
+
+  // Homonym & older-generation false-positive probes MUST return null.
+  for (const draft of [
+    '在 M4 MacBook 上编译失败，帮我排查',
+    'Optimize build speed for M4 MacBook Pro',
+    '用 Neon Postgres 做数据库连接池',
+    'Configure connection pooling for Neon Postgres',
+    '给 Sol wallet 交易签名加超时重试',
+    'Fix signing flow for Sol wallet',
+    '给 DeepSeek R1 优化这段数学推理提示词',
+    'Prompt for DeepSeek R1 benchmark',
+    '针对 deepseek-v3 接口返回格式做兼容',
+    'Migrate client for deepseek-v3',
+    '使用 DeepSeek SDK 调用接口时超时'
+  ]) {
+    assert.equal(matchTargetModelProfile('', draft, profiles), null, `Unexpected match for draft: ${draft}`)
+  }
+
+  // Multi-mention drafts pick the LAST explicit match by character index regardless of profile array order.
+  assert.equal(
+    matchTargetModelProfile('', '原本是给 DeepSeek 写的，现在改给 GPT-6.3 Astra 优化这段提示词', profiles)?.id,
+    'gpt-6.3-astra'
+  )
+  assert.equal(
+    matchTargetModelProfile('', '原本是给 GPT-6.3 Astra 写的，现在改给 DeepSeek 优化这段提示词', profiles)?.id,
+    'deepseek-v4.1-flash'
+  )
+  assert.equal(
+    matchTargetModelProfile('', 'Started for GPT-6.2 Sol, please adapt this prompt for Gemini 4 Carbon instead', profiles)?.id,
+    'gemini-4-carbon'
+  )
+})
+
+test('external profiles.json hardening: BOM, legacy enhancer_rules, cache clear on corrupt/delete, UNC & ReDoS rejection', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pb-profiles-'))
+  const file = join(dir, 'profiles.json')
+  try {
+    // BOM-prefixed legacy v2 file with ReDoS pattern mixed in.
+    const payload = {
+      updated: '2026-12-26',
+      profiles: [
+        {
+          id: 'custom-model',
+          label: 'Custom Model',
+          match_patterns: ['(a+)+', 'custom[-_\\s]*model'],
+          enhancer_rules: ['Keep it concise.']
+        }
+      ]
+    }
+    writeFileSync(file, `\uFEFF${JSON.stringify(payload)}`, 'utf8')
+    clearProfilesCache()
+    const loaded = summarizeModelProfiles(file)
+    assert.equal(loaded.source, 'ssot')
+    assert.equal(loaded.profiles.length, 1)
+    assert.deepEqual(loaded.profiles[0].matchPatterns, ['custom[-_\\s]*model'])
+    assert.equal(matchTargetModelProfile('Custom Model', 'hi', loadModelProfiles(file))?.id, 'custom-model')
+
+    // Overwriting with corrupt JSON clears cache and falls back cleanly to built-in 9 profiles.
+    writeFileSync(file, '{not valid json', 'utf8')
+    const afterCorrupt = summarizeModelProfiles(file)
+    assert.equal(afterCorrupt.source, 'builtin')
+    assert.equal(afterCorrupt.profiles.length, 9)
+
+    // Restore valid file, then delete it: cache must clear and fall back to built-in.
+    writeFileSync(file, JSON.stringify(payload), 'utf8')
+    assert.equal(summarizeModelProfiles(file).source, 'ssot')
+    unlinkSync(file)
+    assert.equal(summarizeModelProfiles(file).source, 'builtin')
+
+    // UNC paths are rejected in both settings sanitization and profile loading.
+    assert.equal(sanitizeSettings({ profilesPath: '\\\\evil-host\\share\\profiles.json' }).profilesPath, '')
+    assert.equal(sanitizeSettings({ profilesPath: '//evil-host/share/profiles.json' }).profilesPath, '')
+    assert.equal(summarizeModelProfiles('\\\\evil-host\\share\\profiles.json').source, 'builtin')
+    assert.equal(summarizeModelProfiles('//evil-host/share/profiles.json').source, 'builtin')
+  } finally {
+    clearProfilesCache()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('enhanceDraft enforces overall timeout deadline across retries', async () => {
+  const result = await enhanceDraft({
+    req: makeReq({ draft: '修复超时问题' }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: false, primary: PRIMARY, fallback: FALLBACK },
+    workspacePath: '',
+    timeoutMs: 30,
+    callModel: async (_ref, input) =>
+      new Promise((_resolve, reject) => {
+        input.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+  })
+  assert.equal(result.status, 'error')
+  if (result.status === 'error') assert.equal(result.code, 'timeout')
 })

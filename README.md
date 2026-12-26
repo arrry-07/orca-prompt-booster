@@ -14,7 +14,7 @@ The interface follows Orca's language: Chinese when Orca is in Chinese, English 
 - **Proportional polish.** Clear, short drafts stay concise; complex or messy drafts get structured clarification.
 - **Preserves exact details.** Identifiers, file paths, symbol names, commands, error strings, URLs, slash commands, numbers, limits, images, and file references are kept intact. If a placeholder marker is lost or duplicated, nothing is written.
 - **Leaves your typing alone.** If you edit the draft meanwhile, the result waits until you take it. Switching chats never puts it in the wrong one.
-- **Model-aware prompt adaptation.** Automatically detects the active concrete target model in Orca's composer (or explicit mentions inside your draft) and applies tailored rewrite rules from 9 built-in concrete profiles (`DeepSeek-V4.1-Flash`, `GPT-6.3 Astra`, `GPT-6.2 Sol`, `Kimi-K3.2-Flash`, `Kimi-K3.1-Pro`, `MiniMax-M4`, `Gemini 4 Neon`, `Gemini Helium`, `Gemini 4 Carbon`) synced with [model-prompt-profiles](https://github.com/arrry-07/model-prompt-profiles). Strict matching prevents cross-generation misrouting (e.g., `GPT-5` never falls into `GPT-6.2 Sol`), and external `profiles.json` files hot-reload automatically.
+- **Model-aware prompt adaptation.** Automatically detects the active concrete target model in Orca's composer (or explicit mentions inside your draft) and applies tailored rewrite rules from 9 built-in concrete profiles (`DeepSeek-V4.1-Flash`, `GPT-6.3 Astra`, `GPT-6.2 Sol`, `Kimi-K3.2-Flash`, `Kimi-K3.1-Pro`, `MiniMax-M4`, `Gemini 4 Neon`, `Gemini Helium`, `Gemini 4 Carbon`) synced with [model-prompt-profiles](https://github.com/arrry-07/model-prompt-profiles). Strict matching prevents cross-generation misrouting (e.g., `GPT-5` never falls into `GPT-6.2 Sol`), and external `profiles.json` files (via the `MODEL_PROMPT_PROFILES` environment variable or the panel's custom path) hot-reload automatically.
 - **Dedicated Profiles settings tab.** Configure target-model matching (`auto` / `off` / forced profile), unmatched fallback (`generic` or concrete profile), rewrite intensity (`light` / `balanced` / `structured`), output detail (`concise` / `balanced` / `detailed`), format preservation, model guardrail toggle, and custom `profiles.json` path—plus live visibility of the last detected model match.
 - **Your choice of model.** Local Claude Code, Codex or Antigravity (`agy`); the [Magpie](https://github.com/yetone/magpie) gateway; or any OpenAI-compatible, Anthropic or Gemini endpoint you add. A fallback model is optional.
 - Light and dark themes, narrow windows, side-by-side chats, and a shortcut (`Alt+Shift+E` by default).
@@ -56,7 +56,7 @@ Then quit Orca completely, tray icon included, and open it from that shortcut.
 
 ### 3. Pick a model
 
-The default is `haiku` through your local Claude Code, which works if you are signed in. To change it, use the small arrow beside the button, or the Prompt Booster panel in the right sidebar.
+The default is `haiku` through your local Claude Code, which works if you are signed in. If Claude Code is not installed, switch to Codex, Antigravity (`agy`), Magpie, or any custom OpenAI-compatible/Anthropic/Gemini API source in the Prompt Booster panel (or via the small arrow beside the button).
 
 ## Troubleshooting
 

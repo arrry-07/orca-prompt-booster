@@ -1,12 +1,17 @@
+import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { createBridge, type ConnectionState } from '../../src/bridge.ts'
+import { test } from 'node:test'
+import { createBridge, isValidDebuggerUrl, type ConnectionState } from '../../src/bridge.ts'
 import { findPort, type CdpClient, type Target } from '../../src/cdp.ts'
 import { activateWithOptions, deactivate } from '../../src/main.ts'
 import { BINDING, PAGE_GLOBAL, type PageMessage, type WorkerMessage } from '../../src/protocol.ts'
 import { parsePageMessage, sanitizeSettings } from '../../src/settings.ts'
+
+const orcaTesting: typeof import('orca/testing') | null = await import('orca/testing').catch(() => null)
+const orcaTest = (name: string, fn: () => Promise<void> | void) =>
+  test(name, { skip: !orcaTesting && 'requires orca plugin test' }, fn)
 
 test('parsePageMessage validates untrusted page payloads strictly', () => {
   assert.equal(parsePageMessage('not-json'), null)
@@ -116,7 +121,19 @@ test('bridge injects into renderer pages, handles new windows, reconnects on clo
   assert.ok(disposeCalled >= 1)
 })
 
-test('worker keeps secrets strictly in orca.secrets, updates status bar on no-port, and cancels enhance', async () => {
+test('isValidDebuggerUrl restricts CDP connections to ws: loopback on the expected port', () => {
+  assert.equal(isValidDebuggerUrl('ws://127.0.0.1:9999/devtools/page/1', 9999), true)
+  assert.equal(isValidDebuggerUrl('ws://localhost:9999/devtools/page/1', 9999), true)
+  assert.equal(isValidDebuggerUrl('ws://[::1]:9999/devtools/page/1', 9999), true)
+  assert.equal(isValidDebuggerUrl('wss://127.0.0.1:9999/devtools/page/1', 9999), false)
+  assert.equal(isValidDebuggerUrl('ws://127.0.0.1:8888/devtools/page/1', 9999), false)
+  assert.equal(isValidDebuggerUrl('ws://192.168.1.10:9999/devtools/page/1', 9999), false)
+  assert.equal(isValidDebuggerUrl('ws://evil.example.com:9999/devtools/page/1', 9999), false)
+  assert.equal(isValidDebuggerUrl(undefined, 9999), false)
+})
+
+orcaTest('worker keeps secrets strictly in orca.secrets, updates status bar on no-port, and cancels enhance', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   const apiKey = 'sk-never-leak-this-secret-987654321'
   const hooks: {
     onMessage?: (targetId: string, msg: PageMessage) => void
@@ -215,7 +232,8 @@ test('worker keeps secrets strictly in orca.secrets, updates status bar on no-po
   assert.ok(PAGE_GLOBAL.length > 0)
 })
 
-test('the worker speaks the language the page reports, and remembers it', async () => {
+orcaTest('the worker speaks the language the page reports, and remembers it', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   let receive!: (targetId: string, msg: PageMessage) => void
   const sent: WorkerMessage[] = []
   const host = mockHost({ storage: { locale: 'zh-CN' } })
@@ -252,7 +270,8 @@ test('the worker speaks the language the page reports, and remembers it', async 
   }
 })
 
-test('CLI checks mount the worker without connecting to the real desktop or probing providers', async () => {
+orcaTest('CLI checks mount the worker without connecting to the real desktop or probing providers', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   const host = mockHost()
   let requests = 0
   const worker = await mountWorker({
@@ -271,7 +290,8 @@ test('CLI checks mount the worker without connecting to the real desktop or prob
   }
 })
 
-test('bursting model and menu edits merge without redundant writes or broadcasts', async () => {
+orcaTest('bursting model and menu edits merge without redundant writes or broadcasts', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   const host = mockHost()
   let receive!: (targetId: string, msg: PageMessage) => void
   const configs: WorkerMessage[] = []
@@ -310,7 +330,8 @@ test('bursting model and menu edits merge without redundant writes or broadcasts
   }
 })
 
-test('failed settings writes leave the committed model intact and can be retried', async () => {
+orcaTest('failed settings writes leave the committed model intact and can be retried', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   const host = mockHost({ results: { 'storage.set': () => { throw new Error('write failed') } } })
   const worker = await mountWorker({ default: (orca) => activateWithOptions(orca), deactivate }, { host })
   try {
@@ -326,7 +347,8 @@ test('failed settings writes leave the committed model intact and can be retried
   }
 })
 
-test('only overlapping connection tests for the same source and model share a call', async () => {
+orcaTest('only overlapping connection tests for the same source and model share a call', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
   let calls = 0
   const host = mockHost()
   const worker = await mountWorker({
@@ -348,6 +370,19 @@ test('only overlapping connection tests for the same source and model share a ca
     assert.equal(calls, 2)
     assert.ok((await check('a')).ok)
     assert.equal(calls, 3)
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+orcaTest('profiles.reload clears cache and returns refreshed profile snapshot', async () => {
+  const { mockHost, mountWorker } = orcaTesting!
+  const host = mockHost()
+  const worker = await mountWorker({ default: (orca) => activateWithOptions(orca), deactivate }, { host })
+  try {
+    const reloaded = await worker.request('profiles.reload', {})
+    assert.equal(reloaded.modelProfiles?.loaded, true)
+    assert.ok((reloaded.modelProfiles?.profiles.length ?? 0) >= 1)
   } finally {
     await worker.deactivate()
   }

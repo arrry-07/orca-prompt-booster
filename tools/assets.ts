@@ -15,14 +15,14 @@ const TEXT = {
     told: 'Two options:<br>1. Add an index to the orders table.<br>2. Load the list in pages of 50.',
     draft: 'make the order list faster, go with the second option, wait, make it 30 per page',
     better: 'Speed up the order list by loading it in pages of 30 orders each.',
-    title: 'Prompt Booster', subtitle: 'for Orca · 提示词增强', line: 'One click to tidy and clarify your draft in place.', cover: 'exports are super slow, make it faster', model: 'Opus 5.6 Max'
+    title: 'Prompt Booster', subtitle: 'for Orca · 提示词增强', line: 'One click to tidy and clarify your draft in place.', cover: 'exports are super slow, make it faster', model: 'DeepSeek V4.1 Flash'
   },
   zh: {
     asked: '订单列表很慢，有什么办法？',
     told: '有两种办法：<br>1. 给订单表加索引，查询更快。<br>2. 分页加载，每次只取 50 条。',
     draft: '帮我把订单列表弄快一点，就按刚才第二种来，等等，每页改成 30 条吧',
     better: '将订单列表改为分页加载，每页只取 30 条，提高加载速度。',
-    title: '提示词增强', subtitle: 'Prompt Booster for Orca', line: '点一下，草稿原地整理清楚，可一键还原。', cover: '导出太慢了优化一下', model: 'Opus 5.6 极高'
+    title: '提示词增强', subtitle: 'Prompt Booster for Orca', line: '点一下，草稿原地整理清楚，可一键还原。', cover: '导出太慢了优化一下', model: 'DeepSeek V4.1 Flash'
   }
 }
 type Lang = keyof typeof TEXT
@@ -38,7 +38,7 @@ const chat = (lang: Lang, gap: number) => `
 const type = (text: string) => `mock.editor().type('${text}'); mock.dom().focus()`
 
 const SCENES: Record<string, string> = {
-  result: `${look('en', 'light')}; ${chat('en', 60)}; ${type(TEXT.en.draft)}; mock.button().click(); mock.reply(mock.ok('${TEXT.en.better}'))`,
+  result: `${look('en', 'light')}; ${chat('en', 60)}; ${type(TEXT.en.draft)}; mock.button().click(); mock.reply({ ...mock.ok('${TEXT.en.better}'), match: { detectedLabel: 'DeepSeek V4.1 Flash', profileId: 'deepseek-v4.1-flash', profileLabel: 'DeepSeek-V4.1-Flash (1214)', reason: 'detected-model' } })`,
   menu: `${look('en', 'dark')}; ${type(TEXT.en.draft)}; mock.caret().click()`
 }
 

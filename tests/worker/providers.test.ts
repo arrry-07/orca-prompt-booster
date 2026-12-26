@@ -1,7 +1,8 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import { classifyCliFailure } from '../../src/providers/cli.ts'
-import { assert, test } from 'orca/testing'
 import { callHttpCompletion, listHttpModels, validateBaseUrl } from '../../src/providers/http.ts'
-import { classifyHttpStatus, ProviderError } from '../../src/providers/types.ts'
+import { classifyHttpStatus, ProviderError, sanitizeProviderText } from '../../src/providers/types.ts'
 
 test('validateBaseUrl rejects credentials, query strings, hashes, and bad schemes', () => {
   assert.equal(validateBaseUrl('openai', 'https://user:pass@api.example.com/v1').ok, false)
@@ -192,4 +193,49 @@ test('a switched-off model is not reported as a login problem', () => {
   assert.equal(classifyHttpStatus(403, 'MiniMax Code: model DeepSeek-Flash is not available to this account').code, 'unknown')
   assert.equal(classifyHttpStatus(403, 'invalid api key').code, 'auth')
   assert.equal(classifyCliFailure('401 Unauthorized: please run codex login').code, 'auth')
+})
+
+test('sanitizeProviderText redacts GitHub, Google, JWT, Bearer, and URL credentials', () => {
+  const gh = 'ghp_1234567890abcdefghijklmnopqrstuv'
+  const google = 'AIzaSyA1234567890abcdefghijklmnopqrstuv'
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue123456'
+  const out1 = sanitizeProviderText(`failed with ${gh} and Bearer secretBearerToken123`)
+  assert.ok(!out1.includes(gh))
+  assert.ok(!out1.includes('secretBearerToken123'))
+  const out2 = sanitizeProviderText(`key=${google} jwt=${jwt} https://user:topsecret@relay.example.com/v1`)
+  assert.ok(!out2.includes(google))
+  assert.ok(!out2.includes(jwt))
+  assert.ok(!out2.includes('topsecret'))
+})
+
+test('HTTP 400 with "temperature is not supported with reasoning models" strips temperature before effort', async () => {
+  const seenBodies: Array<Record<string, any>> = []
+  let attempt = 0
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    seenBodies.push(JSON.parse(String(init?.body ?? '{}')))
+    attempt++
+    if (attempt === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: 'temperature is not supported with reasoning models' } }),
+        { status: 400 }
+      )
+    }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+      { status: 200 }
+    )
+  }
+  const out = await callHttpCompletion({
+    kind: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    apiKey: 'k12345',
+    input: { system: 'sys', prompt: 'hi', model: 'reasoning-1', effort: 'low', temperature: 0.25 },
+    fetcher: fakeFetch
+  })
+  assert.equal(out.text, 'ok')
+  assert.equal(seenBodies.length, 2)
+  assert.equal(seenBodies[0].temperature, 0.25)
+  assert.equal(seenBodies[0].reasoning_effort, 'low')
+  assert.equal('temperature' in seenBodies[1], false)
+  assert.equal(seenBodies[1].reasoning_effort, 'low')
 })

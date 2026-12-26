@@ -41,6 +41,20 @@ interface AttachedPage {
 }
 
 const RENDERER_URL_RE = /^file:\/\/\/.*\/renderer\/index\.html(?:[?#]|$)/i
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+
+export function isValidDebuggerUrl(rawUrl: string | undefined, expectedPort: number): boolean {
+  if (!rawUrl || !Number.isInteger(expectedPort) || expectedPort <= 0) return false
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'ws:') return false
+    if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) return false
+    const urlPort = parsed.port ? Number(parsed.port) : 80
+    return urlPort === expectedPort
+  } catch {
+    return false
+  }
+}
 
 export function isRendererTarget(target: Target): boolean {
   return target.type === 'page' && Boolean(target.webSocketDebuggerUrl) && RENDERER_URL_RE.test(target.url)
@@ -119,11 +133,11 @@ export function createBridge(options: BridgeOptions): BridgeHandle {
     }, 5000).catch(() => {})
   }
 
-  async function attachTarget(target: Target, assets: BridgeAssets): Promise<boolean> {
-    if (stopped || !target.webSocketDebuggerUrl || pages.has(target.id)) return false
+  async function attachTarget(target: Target, assets: BridgeAssets, expectedPort: number): Promise<boolean> {
+    if (stopped || !isValidDebuggerUrl(target.webSocketDebuggerUrl, expectedPort) || pages.has(target.id)) return false
     let client: CdpClient
     try {
-      client = await connectFn(target.webSocketDebuggerUrl)
+      client = await connectFn(target.webSocketDebuggerUrl!)
     } catch {
       return false
     }
@@ -243,7 +257,7 @@ export function createBridge(options: BridgeOptions): BridgeHandle {
           options.log('page/booster.js is missing or empty; skipping injection')
         }
         for (const target of missing) {
-          await attachTarget(target, assets)
+          await attachTarget(target, assets, port)
         }
       }
 

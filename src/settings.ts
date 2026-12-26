@@ -92,10 +92,12 @@ function parseProfileSelection(value: unknown, fallback: string, allowedSpecial:
   return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(trimmed) ? trimmed : fallback
 }
 
+const UNC_PATH_RE = /^(\\\\|\/\/)/
+
 function parseProfilesPath(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback
   const trimmed = value.trim().slice(0, 512)
-  if (/[\x00-\x1f\x7f]/.test(trimmed)) return fallback
+  if (/[\x00-\x1f\x7f]/.test(trimmed) || UNC_PATH_RE.test(trimmed)) return fallback
   return trimmed
 }
 

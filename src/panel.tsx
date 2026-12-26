@@ -54,6 +54,7 @@ async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
 }
 
 const refresh = () => attempt(async () => set(state, await plugin.request('state.get', { locale: env.locale })))
+const reloadProfiles = () => attempt(async () => set(state, await plugin.request('profiles.reload', {})))
 
 // Keep controls on the latest selection while a previous save is being acknowledged.
 const staged = atom<Partial<Settings>>({})
@@ -485,6 +486,7 @@ function adaptationTab({ settings, modelProfiles, lastMatch }: PanelState) {
                   : t(`已加载 ${catalog.length} 个模型档案`, `${catalog.length} profiles loaded`)
                 : t('未读取到规则文件（当前回退通用改写）', 'Rules file not loaded (using generic rewrite)')}
             </Badge>
+            <Button size="sm" variant="outline" onPress={reloadProfiles}>{t('重新加载', 'Reload')}</Button>
           </Row>
           {modelProfiles?.path ? (
             <Text size="sm" muted>

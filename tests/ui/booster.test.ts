@@ -313,4 +313,37 @@ describe('page script', () => {
     assert.deepEqual(await run('mock.sent'), [])
     assert.equal(await run(`document.querySelectorAll('[data-pb]').length`), 0)
   })
+
+  test('targetModelOf detects concrete models including 1M context labels and skips non-model buttons', async () => {
+    // Non-model buttons only (default Opus 5.6 极高 is not in MODEL_HINT_RE and Context is skipped).
+    await run(`document.querySelector('[aria-label="上下文"]').setAttribute('aria-label', 'Context window')`)
+    await enhance(`'普通草稿'`)
+    assert.equal((await request()).targetModel, undefined)
+    await reply('普通草稿')
+
+    // Concrete model label in button text.
+    await run(`document.querySelector('.model span').textContent = 'DeepSeek V4.1 Flash'`)
+    await enhance(`'修认证'`)
+    assert.match((await request()).targetModel, /DeepSeek V4\.1 Flash/)
+    await reply('修复认证')
+
+    // Model label mentioning "1M context" must NOT be skipped by NON_MODEL_BTN_RE.
+    await run(`const btn = document.querySelector('.model'); btn.setAttribute('aria-label', 'Gemini 4 Neon · 1M context'); btn.querySelector('span').textContent = 'Gemini 4 Neon · 1M context'`)
+    await enhance(`'审架构'`)
+    assert.equal((await request()).targetModel, 'Gemini 4 Neon · 1M context')
+    await reply('审查架构')
+  })
+
+  test('ArrowDown and ArrowUp do not throw when the menu has no enabled buttons', async () => {
+    await run(`window.__pbErr = null; window.addEventListener('error', (e) => { window.__pbErr = e.message })`)
+    await run(`mock.config({ projectContext: false, history: false }, [])`)
+    await page.click('mock.caret()')
+    // Focus inside menu even when every button is disabled, then press ArrowDown / ArrowUp.
+    await run(`const m = document.querySelector('.pb-menu'); m.tabIndex = -1; m.focus()`)
+    assert.equal(await run(`document.querySelectorAll('.pb-menu button:not(:disabled)').length`), 0)
+    await page.key('ArrowDown')
+    await page.key('ArrowUp')
+    assert.equal(await run('window.__pbErr'), null)
+    await page.key('Escape')
+  })
 })

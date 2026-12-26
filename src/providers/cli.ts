@@ -1,7 +1,7 @@
 // Local agent CLI providers: claude, codex, agy.
 // Drafts are always sent via stdin; commands run in an empty temp dir with read-only flags.
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -31,17 +31,42 @@ function binaryName(kind: CliKind): string {
   return 'agy'
 }
 
-function resolveClaudeExeFromCmd(cmdPath: string): string | null {
+function resolveWindowsCmdWrapper(cmdPath: string): { command: string; prefixArgs: string[] } | null {
   try {
     const content = readFileSync(cmdPath, 'utf8')
-    const match = /"%dp0%\\([^"]+\.exe)"/i.exec(content)
-    if (!match) return null
-    const candidate = resolve(dirname(cmdPath), match[1])
-    return existsSync(candidate) ? candidate : null
+    const exeMatch = /"%(?:~)?dp0%\\([^"]+\.exe)"/i.exec(content)
+    if (exeMatch) {
+      const candidate = resolve(dirname(cmdPath), exeMatch[1])
+      if (existsSync(candidate)) return { command: candidate, prefixArgs: [] }
+    }
+    const jsMatch = /"%(?:~)?dp0%\\([^"]+\.(?:cjs|mjs|js))"/i.exec(content)
+    if (jsMatch) {
+      const candidate = resolve(dirname(cmdPath), jsMatch[1])
+      if (existsSync(candidate)) return { command: process.execPath, prefixArgs: [candidate] }
+    }
+    return null
   } catch {
     return null
   }
 }
+
+function prepareSpawn(binary: string, args: string[]): { command: string; args: string[]; shell: boolean } {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binary)) {
+    const resolved = resolveWindowsCmdWrapper(binary)
+    if (resolved) {
+      return { command: resolved.command, args: [...resolved.prefixArgs, ...args], shell: false }
+    }
+    return { command: binary, args, shell: true }
+  }
+  return { command: binary, args, shell: false }
+}
+
+const POSIX_COMMON_BIN_DIRS = [
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+  join(homedir(), '.local', 'bin'),
+  join(homedir(), '.npm-global', 'bin')
+]
 
 export async function findCliBinary(kind: CliKind): Promise<string | null> {
   const name = binaryName(kind)
@@ -51,18 +76,27 @@ export async function findCliBinary(kind: CliKind): Promise<string | null> {
     const lines = lookup.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
     const exe = lines.find((l) => l.toLowerCase().endsWith('.exe'))
     if (exe) return exe
-    if (kind === 'cli-claude') {
-      const cmd = lines.find((l) => l.toLowerCase().endsWith('.cmd'))
-      if (cmd) {
-        const innerExe = resolveClaudeExeFromCmd(cmd)
-        if (innerExe) return innerExe
-      }
+    const cmd = lines.find((l) => l.toLowerCase().endsWith('.cmd'))
+    if (cmd) {
+      const resolved = resolveWindowsCmdWrapper(cmd)
+      if (resolved && resolved.prefixArgs.length === 0) return resolved.command
+      return cmd
     }
     return lines[0] ?? null
   }
   const lookup = await execFileAsync('which', [name], { timeout: 4000 }).catch(() => null)
   const found = lookup?.stdout.trim().split('\n')[0]?.trim()
-  return found || null
+  if (found) return found
+  for (const dir of POSIX_COMMON_BIN_DIRS) {
+    const candidate = join(dir, name)
+    try {
+      accessSync(candidate, fsConstants.X_OK)
+      return candidate
+    } catch {
+      // Continue searching common bin directories
+    }
+  }
+  return null
 }
 
 function runProcess(options: {
@@ -90,9 +124,11 @@ function runProcess(options: {
       fn()
     }
 
-    const child = spawn(options.binary, options.args, {
+    const prepared = prepareSpawn(options.binary, options.args)
+    const child = spawn(prepared.command, prepared.args, {
       cwd: options.cwd,
       windowsHide: true,
+      shell: prepared.shell,
       stdio: ['pipe', 'pipe', 'pipe']
     })
 
@@ -378,7 +414,8 @@ export async function callCliCompletion(options: {
 /** The models Codex last saw for this account; `default` follows the person's own Codex settings. */
 async function codexModels(): Promise<string[]> {
   try {
-    const cache = JSON.parse(await readFile(join(homedir(), '.codex', 'models_cache.json'), 'utf8'))
+    const codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')
+    const cache = JSON.parse(await readFile(join(codexHome, 'models_cache.json'), 'utf8'))
     return cache.models.map((model: { slug: string }) => model.slug).filter((slug: string) => !slug.startsWith('codex-auto'))
   } catch {
     return []
@@ -392,8 +429,10 @@ export async function listCliModels(kind: CliKind, signal?: AbortSignal): Promis
   const binary = await findCliBinary('cli-agy')
   if (!binary) return { models: [], error: t('未在本机找到 agy 命令。', 'The agy command was not found on this computer.') }
   try {
-    const res = await execFileAsync(binary, ['models'], {
+    const prepared = prepareSpawn(binary, ['models'])
+    const res = await execFileAsync(prepared.command, prepared.args, {
       windowsHide: true,
+      shell: prepared.shell,
       timeout: LIST_MODELS_TIMEOUT_MS,
       maxBuffer: 1 << 20,
       signal

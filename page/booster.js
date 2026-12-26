@@ -152,9 +152,9 @@
     return nodes.length > 200 ? t('图片和引用超过 200 个，没法改写', 'Drafts with more than 200 images and references can’t be rewritten') : null
   }
 
-  const MODEL_HINT_RE = /(deepseek|cc-deepseek|1214|1017|gpt|6\.3|6\.2|astra|sol|kimi|k3\.2|k3\.1|kmodel|flash-text|minimax|gemini|neon|helium|carbon)/i
+  const MODEL_HINT_RE = /(deepseek|1214|1017|gpt|6\.3|6\.2|astra|sol|kimi|k3\.2|k3\.1|minimax|gemini|neon|helium|carbon|orchestrator)/i
   const AGENT_HINT_RE = /(antigravity|codex|claude)/i
-  const NON_MODEL_BTN_RE = /(登录|聊天记录|上下文|权限|附加|听写|增强|还原|停止|复制|sign in|login|history|context|permission|attach|dictat|enhance|restore|stop|copy)/i
+  const NON_MODEL_BTN_RE = /(登录|聊天记录|上下文|权限|附加|听写|增强|还原|停止|复制|sign in|login|history|^context\b|\b(?:add|clear|view|show|chat|manage)\s+context\b|permission|attach|dictat|enhance|restore|stop|copy)/i
 
   function targetModelOf(dom) {
     const scope = dom.closest(SCOPE)
@@ -162,10 +162,17 @@
     let fallback = ''
     for (const btn of scope.querySelectorAll('button')) {
       if (btn.closest('[data-pb]') || !shown(btn)) continue
-      const label = (btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim()
-      if (!label || NON_MODEL_BTN_RE.test(label)) continue
-      if (MODEL_HINT_RE.test(label)) return label.slice(0, 200)
-      if (!fallback && AGENT_HINT_RE.test(label)) fallback = label.slice(0, 200)
+      const aria = (btn.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
+      const text = (btn.textContent || '').replace(/\s+/g, ' ').trim()
+      if ((aria && NON_MODEL_BTN_RE.test(aria)) || (text && NON_MODEL_BTN_RE.test(text))) continue
+      const candidates = [aria, text].filter(Boolean)
+      for (const label of candidates) {
+        if (MODEL_HINT_RE.test(label)) return label.slice(0, 200)
+      }
+      if (!fallback) {
+        const agentLabel = candidates.find((label) => AGENT_HINT_RE.test(label))
+        if (agentLabel) fallback = agentLabel.slice(0, 200)
+      }
     }
     return fallback
   }
@@ -280,9 +287,10 @@
       const bubble = chat.bubble
       if (!bubble) continue
       const dom = findDom(chat.id)
-      const card = dom && cardOf(dom).getBoundingClientRect()
-      bubble.el.hidden = !dom
+      const cardEl = dom && cardOf(dom)
+      bubble.el.hidden = !cardEl
       if (bubble.el.hidden) continue
+      const card = cardEl.getBoundingClientRect()
       place(bubble.el, card.top, mounts.get(dom).box.getBoundingClientRect().right)
       // Counts from the moment it can be read, not while its chat is away.
       if (bubble.ms) bubble.timer ||= setTimeout(() => hush(chat), bubble.ms)
@@ -489,6 +497,7 @@
     if (menu?.el.contains(event.target) && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       eat()
       const items = [...menu.el.querySelectorAll('button:not(:disabled)')]
+      if (!items.length) return
       const next = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1)
       return items.at(next % items.length).focus()
     }

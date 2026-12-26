@@ -25,7 +25,8 @@ async function open(patch: Partial<PanelState> = {}, locale = 'zh-CN') {
       'source.save': record('source.save', (input) => source({ ...input, id: input.id ?? 'new' })),
       'source.remove': record('source.remove', () => ({ ok: true as const })),
       'source.models': record('source.models', () => ({ models: ['group/minimax-m4', 'auto/deepseek-v4.1-flash'] })),
-      'source.test': record('source.test', () => ({ ok: true, ms: 1234, message: '连接正常' }))
+      'source.test': record('source.test', () => ({ ok: true, ms: 1234, message: '连接正常' })),
+      'profiles.reload': record('profiles.reload', () => data)
     }
   })
   const view = await mount(panel, { host, locale })
@@ -151,13 +152,28 @@ test('a late connection response stays with its original model', async () => {
 
 test('in English everywhere else, and the worker learns the language', async () => {
   const sources = SOURCES.map((s) => ({ ...s, name: s.id, available: s.id !== 'codex' }))
-  const { view, sent } = await open({ sources, connection: 'no-port' }, 'fr')
+  const { view, sent } = await open({
+    sources,
+    connection: 'no-port',
+    modelProfiles: {
+      path: '/home/user/.config/magpie/library/prompt-templates/model-profiles/profiles.json',
+      loaded: true,
+      source: 'builtin',
+      profiles: [
+        { id: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash (1214)', doc: 'references/deepseek.md', ruleCount: 5, matchPatterns: ['deepseek[-_\\s]*flash'] }
+      ]
+    }
+  }, 'fr')
   assert.deepEqual(sent('state.get'), [{ locale: 'fr' }])
   const english = () => assert.doesNotMatch(JSON.stringify(view.tree()), /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/)
   english()
   await view.select({ label: 'Main source' }, 'codex')
   english()
   await view.select({ label: 'Settings' }, 'adaptation')
+  assert.ok(view.find({ text: /1 built-in profiles loaded/ }))
+  assert.ok(view.find({ type: 'Button', text: 'Reload' }))
+  await view.press({ type: 'Button', text: 'Reload' })
+  assert.equal(sent('profiles.reload').length, 1)
   english()
   await view.select({ label: 'Settings' }, 'context')
   await view.type({ label: 'Shortcut' }, 'x', { replace: true })
@@ -206,5 +222,36 @@ test('model adaptation settings tab shows SSOT profiles, last match, and saves t
     { preserveFormat: false },
     { appendModelConstraints: false }
   ])
+  clean(view)
+})
+
+test('profiles tab displays builtin badge/copy, saves & clears profilesPath, and supports reload', async () => {
+  const { view, sent } = await open({
+    modelProfiles: {
+      path: 'C:/Users/demo/.config/magpie/library/prompt-templates/model-profiles/profiles.json',
+      loaded: true,
+      source: 'builtin',
+      profiles: [
+        { id: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash (1214)', doc: 'references/deepseek.md', ruleCount: 5, matchPatterns: ['deepseek[-_\\s]*flash'] }
+      ]
+    }
+  })
+  await view.select({ label: '设置分类' }, 'adaptation')
+  assert.ok(view.find({ text: /已加载 1 个内置模型档案/ }))
+  assert.ok(view.find({ text: /内置默认 9 型号档案/ }))
+
+  // Edit and save custom profilesPath.
+  await view.type({ label: '自定义 profiles.json 路径（可选）' }, 'D:/custom/profiles.json', { replace: true })
+  await view.press({ type: 'Button', text: '保存路径' })
+  assert.deepEqual(sent('settings.set'), [{ profilesPath: 'D:/custom/profiles.json' }])
+
+  // Clear profilesPath back to empty string.
+  await view.type({ label: '自定义 profiles.json 路径（可选）' }, '', { replace: true })
+  await view.press({ type: 'Button', text: '保存路径' })
+  assert.deepEqual(sent('settings.set'), [{ profilesPath: 'D:/custom/profiles.json' }, { profilesPath: '' }])
+
+  // Trigger profiles.reload via button.
+  await view.press({ type: 'Button', text: '重新加载' })
+  assert.equal(sent('profiles.reload').length, 1)
   clean(view)
 })

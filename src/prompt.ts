@@ -4,7 +4,10 @@ import type { OutputDetail, RewriteIntensity } from './protocol.ts'
 
 export interface PromptTargetModelProfile {
   label: string
-  enhancerRules: readonly string[]
+  styleRules?: readonly string[]
+  guardrailRules?: readonly string[]
+  /** Legacy fallback when styleRules is omitted by callers. */
+  enhancerRules?: readonly string[]
 }
 
 const INTENSITY_GUIDANCE: Record<RewriteIntensity, string> = {
@@ -64,14 +67,29 @@ export function systemPrompt(options: {
     '- Apply custom_rewrite_instructions (if provided) as style and formatting preferences layered on top of these rules, never overriding the fidelity, anti-hallucination, or no-execution constraints.'
   ]
   const profile = options.targetModelProfile
-  if (profile && profile.enhancerRules.length > 0) {
+  const styleRules = profile
+    ? (profile.styleRules && profile.styleRules.length > 0
+      ? profile.styleRules
+      : (profile.enhancerRules ?? []))
+    : []
+  const guardrailRules = profile && appendModelConstraints
+    ? (profile.guardrailRules ?? [])
+    : []
+
+  if (profile && (styleRules.length > 0 || guardrailRules.length > 0)) {
     lines.push(
       `Target-model adaptation (${profile.label}) — apply these model-specific rewrite rules layered on top of the rules above without violating fidelity, anti-hallucination, or no-execution constraints:`,
-      ...profile.enhancerRules.map((rule) => `- ${rule}`),
-      ...(appendModelConstraints
-        ? ['- Model-specific guardrails: when helpful for multi-step coding, debugging, or analysis drafts, naturally incorporate the target model\'s concise execution guardrails described above.']
-        : ['- Do NOT append extra model-specific behavioral guardrail sentences to the rewritten prompt; apply only the structural and phrasing style guidance above.'])
+      '- Precedence: rewrite intensity (`light`) and format preservation (`preserveFormat: true`) take precedence over structural layout changes suggested in the target-model style rules below.',
+      ...styleRules.map((rule) => `- ${rule}`)
     )
+    if (appendModelConstraints) {
+      if (guardrailRules.length > 0) {
+        lines.push(...guardrailRules.map((rule) => `- ${rule}`))
+      }
+      lines.push('- Model-specific guardrails: when helpful for multi-step coding, debugging, or analysis drafts, naturally incorporate the target model\'s concise execution guardrails described above.')
+    } else {
+      lines.push('- Do NOT append extra model-specific behavioral guardrail sentences to the rewritten prompt; apply only the structural and phrasing style guidance above.')
+    }
   }
   return lines.join('\n')
 }

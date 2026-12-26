@@ -14,7 +14,7 @@
 - **按复杂度适度整理**：清楚的短句只做轻度润色；复杂或零散的草稿才会做结构化整理。
 - **原样保留关键细节**：标识符、路径、符号名、命令、报错文本、URL、斜杠命令、数字、上限，以及图片和文件引用都原样保留；占位符对不上时不写入。
 - **不抢草稿**：处理中你改了草稿，结果会先等着，由你决定用不用。切到别的聊天也不会写错地方。
-- **按具体目标模型差异化改写**：自动识别 Orca 输入框当前选中的具体目标模型（或草稿里显式点名的型号），内置与 [model-prompt-profiles](https://github.com/arrry-07/model-prompt-profiles) 同步的 9 套独立型号档案（`DeepSeek-V4.1-Flash`、`GPT-6.3 Astra`、`GPT-6.2 Sol`、`Kimi-K3.2-Flash`、`Kimi-K3.1-Pro`、`MiniMax-M4`、`Gemini 4 Neon`、`Gemini Helium`、`Gemini 4 Carbon`），严格防跨代串配（如 `GPT-5` 不会误套 `GPT-6.2 Sol`），并支持热读取外部 `profiles.json`。
+- **按具体目标模型差异化改写**：自动识别 Orca 输入框当前选中的具体目标模型（或草稿里显式点名的型号），内置与 [model-prompt-profiles](https://github.com/arrry-07/model-prompt-profiles) 同步的 9 套独立型号档案（`DeepSeek-V4.1-Flash`、`GPT-6.3 Astra`、`GPT-6.2 Sol`、`Kimi-K3.2-Flash`、`Kimi-K3.1-Pro`、`MiniMax-M4`、`Gemini 4 Neon`、`Gemini Helium`、`Gemini 4 Carbon`），严格防跨代串配（如 `GPT-5` 不会误套 `GPT-6.2 Sol`），并支持通过环境变量 `MODEL_PROMPT_PROFILES` 或面板自定义路径热读取外部 `profiles.json`。
 - **「模型适配」专属设置页签**：支持配置目标模型匹配模式（自动 / 关闭 / 强制指定型号）、未识别时的回退策略、改写强度（轻度 / 均衡 / 深度结构化）、输出详略（精简 / 适中 / 详尽）、是否保留原始格式、是否追加模型专属行为约束及自定义 `profiles.json` 路径，并实时展示最近一次模型识别命中结果。
 - **自选模型**：本机的 Claude Code、Codex、Antigravity（`agy`），[Magpie](https://github.com/yetone/magpie) 网关，以及自己填的 OpenAI 兼容、Anthropic、Gemini 接口。可设备用模型。
 - 支持深浅色、窄窗口、并排聊天和快捷键（默认 `Alt+Shift+E`）。
@@ -56,7 +56,7 @@ Orca 目前没有给插件开放聊天输入框，所以这个插件通过 Elect
 
 ### 3. 选模型
 
-默认用本机 Claude Code 的 `haiku`，登录过就能直接用。要换的话，点按钮旁的小箭头，或打开右侧边栏的“Prompt Booster · 提示词增强”面板。
+默认用本机 Claude Code 的 `haiku`，登录过就能直接用。如果未安装 Claude Code，可点按钮旁的小箭头或打开右侧边栏的“Prompt Booster · 提示词增强”面板，改选本机 Codex、Antigravity（`agy`）、Magpie 网关或自定义 API 来源。
 
 ## 常见问题
 

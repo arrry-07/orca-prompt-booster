@@ -10,7 +10,7 @@ import {
   type Settings
 } from './protocol.ts'
 import { t } from './i18n.ts'
-import { resolveTargetModelProfile } from './model-profiles.ts'
+import { resolveTargetModelProfile, selectProfileRulesForDraft } from './model-profiles.ts'
 import { systemPrompt } from './prompt.ts'
 import {
   MAX_GLOBAL_RULES_CHARS,
@@ -24,9 +24,10 @@ import {
   type ProjectContextBundle
 } from './context.ts'
 import { MAX_INSTRUCTIONS_CHARS } from './settings.ts'
-import { ProviderError, type CompletionOutput } from './providers/types.ts'
+import { createTimeoutSignal, ProviderError, type CompletionOutput } from './providers/types.ts'
 
 export const MAX_ENHANCE_INPUT_BYTES = 320_000
+export const MAX_ENHANCE_TIMEOUT_MS = 120_000
 export const ENHANCE_TEMPERATURE = 0.25
 
 const REASONING_BLOCK_RE = /<(think|thought)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/gi
@@ -69,7 +70,7 @@ export function buildEnhancementMessages(options: {
   const system = systemPrompt({
     placeholders: options.req.placeholders,
     fallbackLanguage: options.fallbackLanguage,
-    targetModelProfile,
+    targetModelProfile: targetModelProfile ? selectProfileRulesForDraft(targetModelProfile, options.req.draft) : null,
     rewriteIntensity: options.settings.rewriteIntensity,
     outputDetail: options.settings.outputDetail,
     preserveFormat: options.settings.preserveFormat,
@@ -228,6 +229,7 @@ export async function enhanceDraft(options: {
   fallbackLanguage?: string
   callModel: CallModelFn
   signal?: AbortSignal
+  timeoutMs?: number
 }): Promise<EnhanceResult> {
   const { req, settings } = options
   if (options.signal?.aborted) {
@@ -247,89 +249,112 @@ export async function enhanceDraft(options: {
     return { status: 'error', code: 'no-model', message: t('还没有选择模型，请先在设置面板中配置。', 'No model is selected. Pick one in the settings panel.') }
   }
 
-  let contextBundle: ProjectContextBundle | null = null
-  if (settings.projectContext || settings.globalRules) {
-    contextBundle = await collectProjectContext({
-      workspacePath: options.workspacePath,
-      includeProject: settings.projectContext,
-      includeGlobalRules: settings.globalRules,
-      extraSecrets: options.extraSecrets,
-      signal: options.signal
-    })
-  }
-
-  if (options.signal?.aborted) {
-    return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
-  }
-
-  const { system, prompt, match } = buildEnhancementMessages({
-    req,
-    settings,
-    contextBundle,
-    extraSecrets: options.extraSecrets,
-    fallbackLanguage: options.fallbackLanguage
+  const deadline = createTimeoutSignal(options.signal, options.timeoutMs ?? MAX_ENHANCE_TIMEOUT_MS)
+  const timeoutResult = (): EnhanceResult => ({
+    status: 'error',
+    code: 'timeout',
+    message: t('请求超时，请稍后重试或换一个更快的模型。', 'The request timed out. Try again later or pick a faster model.')
   })
 
-  const candidates: Array<{ ref: ModelRef; usedFallback: boolean }> = [{ ref: settings.primary, usedFallback: false }]
-  if (
-    settings.fallback
-    && (settings.fallback.sourceId !== settings.primary.sourceId || settings.fallback.model !== settings.primary.model)
-  ) {
-    candidates.push({ ref: settings.fallback, usedFallback: true })
-  }
-
-  let lastError: EnhanceResult | null = null
-  // Set after the first answer that lost or repeated a ⟦n⟧ marker: that model gets one more try.
-  let reminder = ''
-  for (let i = 0; i < candidates.length; i++) {
-    const { ref, usedFallback } = candidates[i]
-    const hasNext = i + 1 < candidates.length
-    try {
-      const output = await options.callModel(ref, {
-        system: system + reminder,
-        prompt,
-        effort: settings.effort,
-        temperature: ENHANCE_TEMPERATURE,
-        signal: options.signal
+  try {
+    let contextBundle: ProjectContextBundle | null = null
+    if (settings.projectContext || settings.globalRules) {
+      contextBundle = await collectProjectContext({
+        workspacePath: options.workspacePath,
+        includeProject: settings.projectContext,
+        includeGlobalRules: settings.globalRules,
+        extraSecrets: options.extraSecrets,
+        signal: deadline.signal
       })
-      if (options.signal?.aborted) {
-        return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
-      }
-      const parsed = parseEnhancementResponse({
-        rawText: output.text,
-        finishReason: output.finishReason,
-        originalDraft: req.draft,
-        placeholders: req.placeholders,
-        model: ref,
-        tokens: output.tokens,
-        usedFallback
-      })
-      if (parsed.status === 'error' && parsed.code === 'placeholders' && !reminder) {
-        const markers = Array.from({ length: req.placeholders }, (_, n) => `⟦${n + 1}⟧`).join(', ')
-        reminder = `\n\n[Previous attempt error] Placeholder tokens were missing or duplicated. Every placeholder (${markers}) must appear verbatim and exactly once.`
-        i--
-        continue
-      }
-      if (parsed.status === 'error' && hasNext && FALLBACK_CODES.has(parsed.code)) {
-        lastError = parsed
-        continue
-      }
-      return parsed.status === 'ok' ? { ...parsed, match } : parsed
-    } catch (err) {
-      if (options.signal?.aborted) {
-        return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
-      }
-      const pe = err instanceof ProviderError
-        ? err
-        : new ProviderError('unknown', t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.'))
-      const result: EnhanceResult = { status: 'error', code: pe.code, message: pe.message }
-      if (hasNext && FALLBACK_CODES.has(pe.code)) {
-        lastError = result
-        continue
-      }
-      return result
     }
-  }
 
-  return lastError ?? { status: 'error', code: 'unknown', message: t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.') }
+    if (options.signal?.aborted) {
+      return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
+    }
+    if (deadline.isTimeout()) return timeoutResult()
+
+    const { system, prompt, match } = buildEnhancementMessages({
+      req,
+      settings,
+      contextBundle,
+      extraSecrets: options.extraSecrets,
+      fallbackLanguage: options.fallbackLanguage
+    })
+
+    const candidates: Array<{ ref: ModelRef; usedFallback: boolean }> = [{ ref: settings.primary, usedFallback: false }]
+    if (
+      settings.fallback
+      && (settings.fallback.sourceId !== settings.primary.sourceId || settings.fallback.model !== settings.primary.model)
+    ) {
+      candidates.push({ ref: settings.fallback, usedFallback: true })
+    }
+
+    let lastError: EnhanceResult | null = null
+    // Set after the first answer that lost or repeated a ⟦n⟧ marker: that model gets one more try.
+    let reminder = ''
+    for (let i = 0; i < candidates.length; i++) {
+      if (options.signal?.aborted) {
+        return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
+      }
+      if (deadline.isTimeout()) return timeoutResult()
+
+      const { ref, usedFallback } = candidates[i]
+      const hasNext = i + 1 < candidates.length
+      try {
+        const output = await options.callModel(ref, {
+          system: system + reminder,
+          prompt,
+          effort: settings.effort,
+          temperature: ENHANCE_TEMPERATURE,
+          signal: deadline.signal
+        })
+        if (options.signal?.aborted) {
+          return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
+        }
+        if (deadline.isTimeout()) return timeoutResult()
+
+        const parsed = parseEnhancementResponse({
+          rawText: output.text,
+          finishReason: output.finishReason,
+          originalDraft: req.draft,
+          placeholders: req.placeholders,
+          model: ref,
+          tokens: output.tokens,
+          usedFallback
+        })
+        if (parsed.status === 'error' && parsed.code === 'placeholders' && !reminder) {
+          const markers = Array.from({ length: req.placeholders }, (_, n) => `⟦${n + 1}⟧`).join(', ')
+          reminder = `\n\n[Previous attempt error] Placeholder tokens were missing or duplicated. Every placeholder (${markers}) must appear verbatim and exactly once.`
+          i--
+          continue
+        }
+        if (parsed.status === 'error' && hasNext && FALLBACK_CODES.has(parsed.code)) {
+          lastError = parsed
+          reminder = ''
+          continue
+        }
+        return parsed.status === 'ok' ? { ...parsed, match } : parsed
+      } catch (err) {
+        if (options.signal?.aborted) {
+          return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
+        }
+        if (deadline.isTimeout()) return timeoutResult()
+
+        const pe = err instanceof ProviderError
+          ? err
+          : new ProviderError('unknown', t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.'))
+        const result: EnhanceResult = { status: 'error', code: pe.code, message: pe.message }
+        if (hasNext && FALLBACK_CODES.has(pe.code)) {
+          lastError = result
+          reminder = ''
+          continue
+        }
+        return result
+      }
+    }
+
+    return lastError ?? { status: 'error', code: 'unknown', message: t('调用模型失败，请稍后重试。', 'The model call failed. Try again later.') }
+  } finally {
+    deadline.cleanup()
+  }
 }

@@ -6,7 +6,7 @@
 
 Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debugging-port=0` 启动 → 插件 worker 经 DevTools 协议把 `page/` 注入页面 → 页面与 worker 用 `Runtime.addBinding` 通信。不改 Orca 的源码和安装文件。
 
-- 端口：先读用户数据目录里的 `DevToolsActivePort`；失效时在 Windows 上查 Orca 进程监听的端口（`src/cdp.ts`）。
+- 端口：先读用户数据目录里的 `DevToolsActivePort`；失效时在 Windows 上用 `tasklist`/`netstat`、在 macOS/Linux 上用 `pgrep`/`lsof` 查 Orca 进程监听的本机端口（`src/cdp.ts`）。连接前校验 `webSocketDebuggerUrl` 必须为 `ws:` 本机回环地址且端口一致（`src/bridge.ts`）。
 - 没有端口：状态栏提示怎么重开，不自动重启 Orca。
 - 页面刷新、新开窗口后自动重新注入；断线自动重连，失败间隔逐步拉长（`src/bridge.ts`）。
 - 进不了官方社区目录：审核明确不收“经调试端口向 Orca 页面注入代码”的插件（先例：NULL-mat/orca-fx#1、La5zY/orca-multi-harness-hub#1）。不要改写代码去绕过检查，仓库也不加 `orca-plugin` 主题。
@@ -29,7 +29,13 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 - 仅在草稿包含 `⟦n⟧` 占位符时追加占位符原样保留规则。
 - 输入 JSON 字段为 `user_draft`、`custom_rewrite_instructions`、`workspace_context`、`project_rules`、`user_global_rules`、`recent_conversation`，受总字节上限 `MAX_ENHANCE_INPUT_BYTES = 320_000` 约束（`recent_conversation` 超长保留尾部最新对话）。
 - `workspace_context` 与 `project_rules` 受 `projectContext`（默认开）控制；`recent_conversation` 受 `projectContext && history`（默认关）控制；`user_global_rules` 由 `globalRules`（默认关）独立控制。
-- 默认 `effort: ''`、`historyMaxChars: 16000`、`temperature: 0.25`、HTTP `maxTokens: 8192`。Anthropic 开启扩展思考时不发送 `temperature`；HTTP 接口对 `effort` 或 `temperature` 报 400/422 拒绝时自动去掉对应参数重试。
+- 默认 `effort: ''`、`historyMaxChars: 16000`、`temperature: 0.25`、HTTP `maxTokens: 8192`。Anthropic 开启扩展思考时不发送 `temperature`；HTTP 接口对 `temperature` 或 `effort` 报 400/422 拒绝时优先剥离实际被拒参数并重试。
+
+### 目标模型适配（`src/model-profiles.ts` 与 `Profiles` 页签）
+
+- **目标模型识别**：点击增强时，`page/booster.js` 的 `targetModelOf()` 读取输入框工具栏的可见模型按钮文本（排除非模型按钮，保留含 `"1M context"` 等规格后缀的模型标签）作为 `targetModel` 发给 worker。自动模式下优先级为：草稿中**最后一个**显式点名型号（按字符偏移 `lastMatchIndex`，严格排除同名技术词误匹配）> 输入框当前模型 > 未命中回退策略。
+- **v3 规则结构与语种选择**：内置 9 套与 `model-prompt-profiles` 同步的具体型号档案，并支持外部 `profiles.json`（`MODEL_PROMPT_PROFILES` / `MAGPIE_MODEL_PROFILES` / 面板自定义路径，带 UNC 路径拦截、256 KB 体积与正则 ReDoS 上限、UTF-8 BOM 剥离与 `path|mtimeMs|size` 缓存；同时兼容旧版 `enhancer_rules`）。v3 档案物理拆分 `style_rules` 与 `guardrail_rules`（及 `_zh` 中文版），按草稿是否含 CJK 字符自动选用中/英文规则；关闭 `appendModelConstraints` 时完全不注入 `guardrail_rules`，且 `rewriteIntensity: 'light'` 与 `preserveFormat: true` 显式优先于 `style_rules` 的结构重排建议。
+- **设置面板与热重载**：`src/panel.tsx` 提供独立的「模型适配 / Profiles」页签，可配置匹配模式、未命中回退、改写强度、输出详略、保留格式、行为约束开关、自定义 `profiles.json` 路径，并通过 `profiles.reload` 按钮强制清缓存重载，同时展示最近一次识别命中结果。
 
 改提示词时，至少用这几类草稿验证：清楚的一句话、含糊的一句话、口语长需求（含改口）、英文。清楚的短句不应被拉长或发散。
 
@@ -40,7 +46,8 @@ Orca 没有给插件开放聊天输入框，所以：Orca 以 `--remote-debuggin
 | `src/protocol.ts` | 全部共享类型、默认设置和消息契约，先改这里 |
 | `src/main.ts` | 装配：设置、来源、密钥、页面和面板的消息 |
 | `src/cdp.ts`、`src/bridge.ts` | 找端口、注入、重连、页面通信 |
-| `src/enhancer.ts`、`src/prompt.ts` | 组装请求、解析和校验结果、备用模型 |
+| `src/enhancer.ts`、`src/prompt.ts` | 组装请求、解析和校验结果、整体超时与备用模型 |
+| `src/model-profiles.ts` | 内置 9 型号 v3 档案、外部 `profiles.json` 安全热加载与目标模型匹配 |
 | `src/context.ts` | 项目信息、聊天记录裁剪、密钥打码 |
 | `src/settings.ts` | 校验存储和页面传来的数据，页面内容一律当不可信 |
 | `src/providers/` | HTTP 接口和本机命令行的模型列表与调用 |

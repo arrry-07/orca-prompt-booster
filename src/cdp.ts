@@ -31,29 +31,55 @@ async function alive(port: number): Promise<boolean> {
 }
 
 async function listeningPorts(pid: number): Promise<number[]> {
-  const { stdout } = await run('netstat', ['-ano', '-p', 'TCP'], { windowsHide: true, maxBuffer: 8 << 20 })
-  return stdout
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter((f) => f[1]?.startsWith('127.0.0.1:') && f[2]?.endsWith(':0') && f.at(-1) === String(pid))
-    .map((f) => Number(f[1].slice('127.0.0.1:'.length)))
-    .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535)
+  if (process.platform === 'win32') {
+    const { stdout } = await run('netstat', ['-ano', '-p', 'TCP'], { windowsHide: true, maxBuffer: 8 << 20 })
+    return stdout
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/))
+      .filter((f) => f[1]?.startsWith('127.0.0.1:') && f[2]?.endsWith(':0') && f.at(-1) === String(pid))
+      .map((f) => Number(f[1].slice('127.0.0.1:'.length)))
+      .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535)
+  }
+  const { stdout } = await run('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN'], {
+    timeout: 3000,
+    maxBuffer: 2 << 20
+  })
+  const ports = new Set<number>()
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /(?:127\.0\.0\.1|\[::1\]|localhost):(\d+)\s+\(LISTEN\)/i.exec(line)
+    if (!match) continue
+    const port = Number(match[1])
+    if (Number.isInteger(port) && port > 0 && port <= 65535) ports.add(port)
+  }
+  return [...ports]
 }
 
 export async function findOrcaPids(): Promise<number[]> {
-  if (process.platform !== 'win32') return []
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await run('tasklist', ['/FI', 'IMAGENAME eq Orca.exe', '/FO', 'CSV', '/NH'], {
+        windowsHide: true,
+        timeout: 3000
+      })
+      const pids: number[] = []
+      for (const line of stdout.split(/\r?\n/)) {
+        const match = /^"[^"]+","(\d+)"/.exec(line.trim())
+        if (match) {
+          const pid = Number(match[1])
+          if (Number.isInteger(pid) && pid > 0) pids.push(pid)
+        }
+      }
+      return pids
+    } catch {
+      return []
+    }
+  }
   try {
-    const { stdout } = await run('tasklist', ['/FI', 'IMAGENAME eq Orca.exe', '/FO', 'CSV', '/NH'], {
-      windowsHide: true,
-      timeout: 3000
-    })
+    const { stdout } = await run('pgrep', ['-i', 'orca'], { timeout: 3000 })
     const pids: number[] = []
     for (const line of stdout.split(/\r?\n/)) {
-      const match = /^"[^"]+","(\d+)"/.exec(line.trim())
-      if (match) {
-        const pid = Number(match[1])
-        if (Number.isInteger(pid) && pid > 0) pids.push(pid)
-      }
+      const pid = Number(line.trim())
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) pids.push(pid)
     }
     return pids
   } catch {

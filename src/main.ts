@@ -1,12 +1,13 @@
 // Orca Prompt Booster trusted worker entrypoint.
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { createBridge, type BridgeHandle, type ConnectionState } from './bridge.ts'
 import { resolveWorkspaceRoot } from './context.ts'
 import { enhanceDraft } from './enhancer.ts'
 import { isChinese, setLocale, t } from './i18n.ts'
-import { summarizeModelProfiles } from './model-profiles.ts'
+import { clearProfilesCache, summarizeModelProfiles } from './model-profiles.ts'
 import {
   DEFAULT_SETTINGS,
   type ModelMatchInfo,
@@ -52,9 +53,10 @@ function invalidParams(message: string): Error & { code: 'invalid_params' } {
 }
 
 function defaultUserDataDir(): string {
-  if (process.platform === 'win32') return join(process.env.APPDATA ?? '', 'orca')
-  if (process.platform === 'darwin') return join(process.env.HOME ?? '', 'Library', 'Application Support', 'orca')
-  return join(process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? '', '.config'), 'orca')
+  const home = process.env.HOME || homedir()
+  if (process.platform === 'win32') return join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'orca')
+  if (process.platform === 'darwin') return join(home, 'Library', 'Application Support', 'orca')
+  return join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'orca')
 }
 
 export interface ActivateOptions {
@@ -341,6 +343,13 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
   })
 
   orca.panels.handle('settings.set', (input) => saveSettings(input))
+
+  orca.panels.handle('profiles.reload', async () => {
+    clearProfilesCache()
+    const next = currentPanelState()
+    orca.panels.post('state.changed', next)
+    return next
+  })
 
   orca.panels.handle('source.save', async (input) => {
     const parsed = parseSourceSaveInput(input)
