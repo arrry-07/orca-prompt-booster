@@ -57,16 +57,18 @@ test('pick a model source, then a model, and test it', async () => {
 test('what goes along with the draft', async () => {
   const { view, sent } = await open()
   await view.select({ label: '设置分类' }, 'context')
-  await view.select({ label: '增强力度' }, 'light')
-  await view.select({ label: '带上聊天记录' }, 'always')
-  await view.toggle({ type: 'Switch', label: '带上全局规则' })
+  assert.equal(view.find({ label: '增强力度' }), null)
+  await view.toggle({ type: 'Switch', label: '包含最近对话上下文' })
+  await view.toggle({ type: 'Switch', label: '同时读取用户级全局规则' })
   await view.type({ label: '快捷键' }, 'ctrl+shift+k', { replace: true })
   await view.press({ type: 'Button', text: '保存快捷键' })
   await view.type({ label: '快捷键' }, '', { replace: true })
   await view.press({ type: 'Button', text: '保存快捷键' })
-  await view.type({ label: '额外要求' }, '写短一点')
-  await view.press({ type: 'Button', text: '保存要求' })
-  assert.deepEqual(sent('settings.set'), [{ level: 'light' }, { history: 'always' }, { globalRules: true }, { hotkey: 'Ctrl+Shift+K' }, { hotkey: '' }, { instructions: '写短一点' }])
+  await view.type({ label: '自定义改写偏好（可选）' }, '写短一点')
+  await view.press({ type: 'Button', text: '保存偏好' })
+  assert.deepEqual(sent('settings.set'), [{ history: true }, { globalRules: true }, { hotkey: 'Ctrl+Shift+K' }, { hotkey: '' }, { instructions: '写短一点' }])
+  await view.toggle({ type: 'Switch', label: '注入项目规则与工作区上下文' })
+  assert.equal(view.find({ type: 'Switch', label: '包含最近对话上下文' }), null)
   clean(view)
 })
 
@@ -106,7 +108,7 @@ test('selecting the current model or effort repeatedly does not resubmit setting
   const { view, sent } = await open()
   for (let index = 0; index < 30; index++) {
     await view.select({ label: '主用模型' }, SETTINGS.primary!.model)
-    await view.select({ label: '思考强度' }, SETTINGS.effort)
+    await view.select({ label: '思考强度' }, SETTINGS.effort || 'default')
   }
   assert.deepEqual(sent('settings.set'), [])
   assert.equal(sent('source.models').length, 1)
@@ -155,14 +157,54 @@ test('in English everywhere else, and the worker learns the language', async () 
   english()
   await view.select({ label: 'Main source' }, 'codex')
   english()
+  await view.select({ label: 'Settings' }, 'adaptation')
+  english()
   await view.select({ label: 'Settings' }, 'context')
   await view.type({ label: 'Shortcut' }, 'x', { replace: true })
-  await view.type({ label: 'Extra instructions' }, 'short')
+  await view.type({ label: 'Custom rewrite instructions (optional)' }, 'short')
   english()
   await view.select({ label: 'Settings' }, 'sources')
   await view.toggle({ type: 'Collapsible', label: 'r1' })
   await view.press({ type: 'Button', text: 'Edit' })
   await view.press({ type: 'Button', text: 'Remove' })
   english()
+  clean(view)
+})
+
+test('model adaptation settings tab shows SSOT profiles, last match, and saves tuning parameters', async () => {
+  const { view, sent } = await open({
+    modelProfiles: {
+      path: '/home/user/.config/model-prompt-profiles/profiles.json',
+      loaded: true,
+      source: 'ssot',
+      profiles: [
+        { id: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash (1214)', doc: 'deepseek.md', ruleCount: 4, matchPatterns: ['deepseek[-_\\s]*v?4[._-]1[-_\\s]*flash'] },
+        { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', doc: 'gpt-codex.md', ruleCount: 3, matchPatterns: ['gpt[-_\\s]*6\\.2[-_\\s]*sol'] }
+      ]
+    },
+    lastMatch: {
+      detectedLabel: 'DeepSeek V4.1 Flash 高, Codex',
+      profileId: 'deepseek-v4.1-flash',
+      profileLabel: 'DeepSeek-V4.1-Flash (1214)',
+      reason: 'detected-model'
+    }
+  })
+  await view.select({ label: '设置分类' }, 'adaptation')
+  assert.ok(view.find({ text: /已加载 2 个模型档案/ }))
+  assert.ok(view.find({ text: /DeepSeek V4\.1 Flash 高, Codex/ }))
+  await view.select({ label: '目标模型匹配模式' }, 'gpt-6.2-sol')
+  await view.select({ label: '未识别模型时的回退行为' }, 'deepseek-v4.1-flash')
+  await view.select({ label: '改写强度' }, 'structured')
+  await view.select({ label: '输出详略' }, 'detailed')
+  await view.toggle({ type: 'Switch', label: '保留原始格式' })
+  await view.toggle({ type: 'Switch', label: '追加模型专属行为约束' })
+  assert.deepEqual(sent('settings.set'), [
+    { targetAdaptation: 'gpt-6.2-sol' },
+    { unmatchedFallback: 'deepseek-v4.1-flash' },
+    { rewriteIntensity: 'structured' },
+    { outputDetail: 'detailed' },
+    { preserveFormat: false },
+    { appendModelConstraints: false }
+  ])
   clean(view)
 })

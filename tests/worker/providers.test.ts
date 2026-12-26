@@ -122,6 +122,69 @@ test('supports openai, anthropic, and gemini responses and model lists', async (
   assert.equal(aOut.text, '{"status":"ok","prompt":"done"}')
 })
 
+test('HTTP sends temperature 0.25 and 8192 max tokens, omits Anthropic temperature with thinking, and retries on temperature 400', async () => {
+  const seenBodies: Array<{ url: string; body: Record<string, any> }> = []
+  const captureFetch = (statusSequence: number[] = [200]): typeof fetch => async (url, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}'))
+    seenBodies.push({ url: String(url), body })
+    const status = statusSequence.shift() ?? 200
+    if (status !== 200) {
+      return new Response(JSON.stringify({ error: { message: 'Unsupported parameter: temperature' } }), { status })
+    }
+    if (String(url).includes('/messages')) {
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }), { status: 200 })
+    }
+    if (String(url).includes(':generateContent')) {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }), { status: 200 })
+  }
+
+  await callHttpCompletion({
+    kind: 'openai',
+    baseUrl: 'https://api.example.com/v1',
+    apiKey: 'k12345',
+    input: { system: 'sys', prompt: 'hi', model: 'm1', effort: '', temperature: 0.25 },
+    fetcher: captureFetch([400, 200])
+  })
+  assert.equal(seenBodies[0].body.max_tokens, 8192)
+  assert.equal(seenBodies[0].body.temperature, 0.25)
+  assert.equal('temperature' in seenBodies[1].body, false)
+
+  seenBodies.length = 0
+  await callHttpCompletion({
+    kind: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'k12345',
+    input: { system: 'sys', prompt: 'hi', model: 'gemini-2.5-flash', effort: '', temperature: 0.25 },
+    fetcher: captureFetch()
+  })
+  assert.equal(seenBodies[0].body.generationConfig.maxOutputTokens, 8192)
+  assert.equal(seenBodies[0].body.generationConfig.temperature, 0.25)
+
+  seenBodies.length = 0
+  await callHttpCompletion({
+    kind: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiKey: 'k12345',
+    input: { system: 'sys', prompt: 'hi', model: 'claude-sonnet-4', effort: 'low', temperature: 0.25 },
+    fetcher: captureFetch()
+  })
+  assert.equal('temperature' in seenBodies[0].body, false)
+  assert.equal(seenBodies[0].body.max_tokens, 8192)
+
+  seenBodies.length = 0
+  await callHttpCompletion({
+    kind: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    apiKey: 'k12345',
+    input: { system: 'sys', prompt: 'hi', model: 'claude-sonnet-4', effort: '', temperature: 0.25 },
+    fetcher: captureFetch()
+  })
+  assert.equal(seenBodies[0].body.temperature, 0.25)
+  assert.equal(seenBodies[0].body.max_tokens, 8192)
+})
+
 test('a switched-off model is not reported as a login problem', () => {
   const off = classifyCliFailure('unexpected status 403 Forbidden: model codex/gpt-6-luna is not one of the models ticked for ChatGPT in magpie')
   assert.equal(off.code, 'unknown')

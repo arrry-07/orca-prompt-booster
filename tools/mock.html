@@ -143,7 +143,7 @@
     config(patch = {}, models = mock.models) {
       window.__promptBooster.receive({
         type: 'config',
-        settings: { primary: { sourceId: 'magpie', model: 'group/minimax-m4' }, level: 'medium', history: 'auto', historyTurns: 6, hotkey: 'Alt+Shift+E', ...patch },
+        settings: { primary: { sourceId: 'magpie', model: 'group/minimax-m4' }, projectContext: true, history: false, historyTurns: 6, hotkey: 'Alt+Shift+E', ...patch },
         models
       })
     }

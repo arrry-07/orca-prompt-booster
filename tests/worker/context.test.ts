@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
+  MAX_GLOBAL_RULES_CHARS,
+  MAX_PROJECT_RULES_CHARS,
   collectProjectContext,
-  formatProjectContext,
+  formatRules,
+  formatWorkspaceContext,
   redactSensitiveText,
   safeContextPath,
-  shouldIncludeHistory,
   trimConversationTurns
 } from '../../src/context.ts'
 
@@ -26,13 +28,30 @@ test('redactSensitiveText masks common secrets and runtime API keys', () => {
   assert.ok(out.includes('[REDACTED]'))
 })
 
-test('shouldIncludeHistory respects off, always, and auto heuristics', () => {
-  const turns = [{ role: 'user' as const, text: 'hello' }]
-  assert.equal(shouldIncludeHistory('off', '刚才说的那个', turns), false)
-  assert.equal(shouldIncludeHistory('always', 'hi', turns), true)
-  assert.equal(shouldIncludeHistory('auto', '把标题改成月报', turns), false)
-  assert.equal(shouldIncludeHistory('auto', '就按刚才说的第二种继续', turns), true)
-  assert.equal(shouldIncludeHistory('auto', 'a'.repeat(180), turns), true)
+test('formatWorkspaceContext and formatRules format fields separately and respect limits', () => {
+  const wsText = formatWorkspaceContext({
+    os: 'Windows',
+    projectName: 'demo',
+    gitBranch: 'main',
+    techStack: ['Node.js', 'TypeScript'],
+    topEntries: ['src/', 'README.md'],
+    changedFiles: ['M src/main.ts'],
+    projectRules: [],
+    globalRules: []
+  })
+  assert.ok(wsText.includes('OS: Windows'))
+  assert.ok(wsText.includes('Project: demo'))
+  assert.ok(wsText.includes('Git branch: main'))
+  assert.ok(wsText.includes('Tech stack: Node.js, TypeScript'))
+  assert.ok(wsText.includes('Top-level entries: src/, README.md'))
+  assert.ok(wsText.includes('Modified files: M src/main.ts'))
+
+  const rulesText = formatRules([
+    { name: 'AGENTS.md', content: 'Rule A' },
+    { name: 'CLAUDE.md', content: 'Rule B' }
+  ], 1000)
+  assert.equal(rulesText, '[AGENTS.md]\nRule A\n\n[CLAUDE.md]\nRule B')
+  assert.equal(formatRules(undefined, 1000), '')
 })
 
 test('trimConversationTurns strips code blocks when historyCode is off and enforces maxChars', () => {
@@ -77,12 +96,15 @@ test('collectProjectContext skips .env and rejects symlinks/junctions escaping w
       includeGlobalRules: true,
       home
     })
-    const formatted = formatProjectContext(bundle)
-    assert.ok(formatted.includes('项目规则'))
-    assert.ok(!formatted.includes('should-never-read'))
-    assert.ok(!formatted.includes('escape-link'))
-    assert.ok(!formatted.includes('OUTSIDE_SECRET_CONTENT'))
-    assert.ok(!formatted.includes('SHOULD_NOT_LOAD'))
+    const wsText = formatWorkspaceContext(bundle)
+    const projRules = formatRules(bundle.projectRules, MAX_PROJECT_RULES_CHARS)
+    const globalRules = formatRules(bundle.globalRules, MAX_GLOBAL_RULES_CHARS)
+    assert.ok(projRules.includes('项目规则'))
+    assert.ok(!wsText.includes('should-never-read'))
+    assert.ok(!projRules.includes('should-never-read'))
+    assert.ok(!wsText.includes('escape-link'))
+    assert.ok(!projRules.includes('OUTSIDE_SECRET_CONTENT'))
+    assert.ok(!globalRules.includes('SHOULD_NOT_LOAD'))
   } finally {
     rmSync(base, { recursive: true, force: true })
   }

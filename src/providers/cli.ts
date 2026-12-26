@@ -339,7 +339,7 @@ export async function callCliCompletion(options: {
         '-o', outFile
       ]
       if (model && model !== 'default') args.push('-m', model)
-      const combined = `${options.input.system}\n\n输入 JSON：\n${options.input.prompt}`
+      const combined = `${options.input.system}\n\nInput JSON:\n${options.input.prompt}`
       const res = await runProcess({
         binary,
         args,
@@ -359,7 +359,7 @@ export async function callCliCompletion(options: {
     if (options.input.effort && !/(?:^|-)(?:none|minimal|low|medium|high|xhigh|max)$/i.test(model)) {
       args.push('--effort', options.input.effort)
     }
-    const combined = `${options.input.system}\n\n输入 JSON：\n${options.input.prompt}`
+    const combined = `${options.input.system}\n\nInput JSON:\n${options.input.prompt}`
     const stdinText = `${JSON.stringify({ event: 'user', message: { role: 'user', content: combined } })}\n`
     const res = await runProcess({
       binary,

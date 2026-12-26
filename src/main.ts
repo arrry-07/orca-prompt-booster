@@ -5,9 +5,11 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { createBridge, type BridgeHandle, type ConnectionState } from './bridge.ts'
 import { resolveWorkspaceRoot } from './context.ts'
 import { enhanceDraft } from './enhancer.ts'
-import { setLocale, t } from './i18n.ts'
+import { isChinese, setLocale, t } from './i18n.ts'
+import { summarizeModelProfiles } from './model-profiles.ts'
 import {
   DEFAULT_SETTINGS,
+  type ModelMatchInfo,
   type ModelRef,
   type PageMessage,
   type PanelState,
@@ -85,6 +87,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
     agy: false
   }
   let connection: ConnectionState = 'connecting'
+  let lastMatch: ModelMatchInfo | null = null
   const inflight = new Map<string, AbortController>()
 
   async function loadPersisted(): Promise<void> {
@@ -111,7 +114,9 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
     return {
       settings,
       sources: currentSources(),
-      connection
+      connection,
+      modelProfiles: summarizeModelProfiles(settings.profilesPath),
+      lastMatch
     }
   }
 
@@ -273,6 +278,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
         settings: snapshot,
         workspacePath,
         extraSecrets: allKnownSecrets(),
+        fallbackLanguage: isChinese() ? 'Simplified Chinese' : 'English',
         signal: controller.signal,
         callModel: async (ref: ModelRef, input) => {
           const source = resolveSource(ref.sourceId)
@@ -288,9 +294,11 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
       })
       const ms = Date.now() - start
       if (result.status === 'ok') {
-        orca.log(`enhance ok model=${result.model.sourceId}/${result.model.model} tokens=${result.tokens ?? 'na'} fallback=${result.usedFallback} ms=${ms}`)
-      } else if (result.status === 'ask') {
-        orca.log(`enhance ask count=${result.questions.length} ms=${ms}`)
+        if (result.match) {
+          lastMatch = result.match
+          orca.panels.post('state.changed', currentPanelState())
+        }
+        orca.log(`enhance ok model=${result.model.sourceId}/${result.model.model} target=${result.match?.profileId ?? 'generic'}(${result.match?.reason ?? 'none'}) tokens=${result.tokens ?? 'na'} fallback=${result.usedFallback} ms=${ms}`)
       } else {
         orca.log(`enhance error code=${result.code} ms=${ms}`)
       }

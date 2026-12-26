@@ -25,6 +25,7 @@ export interface CompletionInput {
   prompt: string
   model: string
   effort: Effort
+  temperature?: number
   signal?: AbortSignal
   timeoutMs?: number
 }

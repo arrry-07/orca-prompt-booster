@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { Settings, Turn } from './protocol.ts'
+import type { Turn } from './protocol.ts'
 
 export const MAX_PROJECT_RULES_CHARS = 2200
 export const MAX_GLOBAL_RULES_CHARS = 1800
@@ -25,9 +25,6 @@ const ENV_PATH_RE = /(?:^|[\\/])\.env/i
 const FENCED_BLOCK_RE = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g
 const TOOL_XML_BLOCK_RE = /<(?:tool_call|tool_use|tool_result|tool_output|function_call|function_response|antml:invoke|antml:function_calls)[^>]*>[\s\S]*?<\/(?:tool_call|tool_use|tool_result|tool_output|function_call|function_response|antml:invoke|antml:function_calls)>/gi
 const TOOL_LOG_LINE_RE = /^[ \t]*(?:\[(?:tool|stdout|stderr|command|exec|debug|trace)[^\]]*\]|Command exited with code \d+|Command output:|Exit code:\s*\d+|\$\s+\S+.*|at\s+\S+\s+\([^)]+:\d+:\d+\))[^\n]*$/gim
-
-const AUTO_HISTORY_REF_RE = /(?:刚才|刚刚|上面|上边|上一条|上一步|前面|之前|上述|以上|照这个|按这个|按刚才|按上面|沿用|继续|接着|再改|再调|同样|第[一二三四五六七八九十\d]+[个种项条步]|\b(?:above|earlier|previous|continue|keep\s+going|as\s+discussed|same\s+as|that\s+approach|first\s+option|second\s+option|third\s+option)\b)/i
-const AUTO_HISTORY_MIN_CHARS = 160
 
 const IGNORED_TOP_ENTRIES = new Set([
   '.git',
@@ -96,7 +93,7 @@ export function redactSensitiveText(raw: string, extraSecrets: readonly string[]
   return out
 }
 
-function truncateClean(text: string, maxChars: number): string {
+export function truncateClean(text: string, maxChars: number): string {
   const str = text.trim()
   if (!str || maxChars <= 0) return ''
   if (str.length <= maxChars) return str
@@ -109,15 +106,8 @@ function truncateClean(text: string, maxChars: number): string {
   return `${cut.trimEnd()}...`
 }
 
-function cleanField(text: string, maxChars: number, extraSecrets: readonly string[] = []): string {
+export function cleanField(text: string, maxChars: number, extraSecrets: readonly string[] = []): string {
   return truncateClean(redactSensitiveText(text, extraSecrets), maxChars)
-}
-
-export function shouldIncludeHistory(mode: Settings['history'], draft: string, turns: readonly Turn[]): boolean {
-  if (!turns.length || mode === 'off') return false
-  if (mode === 'always') return true
-  const trimmed = draft.trim()
-  return trimmed.length >= AUTO_HISTORY_MIN_CHARS || AUTO_HISTORY_REF_RE.test(trimmed)
 }
 
 function foldFencedCodeBlock(block: string, maxCodeBlockChars: number): string {
@@ -601,10 +591,10 @@ export async function collectProjectContext(options: {
   }
 }
 
-/** Formats workspace facts and global rules into a single `project_context` string. */
-export function formatProjectContext(bundle: ProjectContextBundle, extraSecrets: readonly string[] = []): string {
-  const sections: string[] = []
-  const metaLines: string[] = []
+/** Formats workspace facts into a `workspace_context` string aligned with agy-powertools. */
+export function formatWorkspaceContext(bundle: ProjectContextBundle | null, extraSecrets: readonly string[] = []): string {
+  if (!bundle) return ''
+  const lines: string[] = []
   for (const [label, value] of [
     ['OS', bundle.os],
     ['Project', bundle.projectName],
@@ -616,19 +606,24 @@ export function formatProjectContext(bundle: ProjectContextBundle, extraSecrets:
     const safe = Array.isArray(value)
       ? value.map((item) => cleanField(item, MAX_LABEL_CHARS, extraSecrets)).filter(Boolean).join(', ')
       : cleanField(value, MAX_LABEL_CHARS, extraSecrets)
-    if (safe) metaLines.push(`${label}: ${safe}`)
+    if (safe) lines.push(`${label}: ${safe}`)
   }
-  const hasProjectFacts = Boolean(bundle.projectName || bundle.gitBranch || bundle.techStack.length || bundle.topEntries.length || bundle.changedFiles.length)
-  if (hasProjectFacts && metaLines.length) {
-    sections.push(truncateClean(metaLines.join('\n'), MAX_WORKSPACE_CONTEXT_CHARS))
+  return truncateClean(lines.join('\n'), MAX_WORKSPACE_CONTEXT_CHARS)
+}
+
+/** Formats rule files into `[name]\ncontent` blocks capped to `limit`, aligned with agy-powertools. */
+export function formatRules(
+  rules: ReadonlyArray<{ name: string; content: string }> | undefined,
+  limit: number,
+  extraSecrets: readonly string[] = []
+): string {
+  if (!Array.isArray(rules)) return ''
+  const blocks: string[] = []
+  for (const rule of rules) {
+    const content = cleanField(rule?.content, limit, extraSecrets)
+    if (!content) continue
+    const name = cleanField(rule?.name, MAX_LABEL_CHARS, extraSecrets)
+    blocks.push(name ? `[${name}]\n${content}` : content)
   }
-  if (bundle.projectRules.length) {
-    const blocks = bundle.projectRules.map((r) => `[${r.name}]\n${r.content}`)
-    sections.push(truncateClean(blocks.join('\n\n'), MAX_PROJECT_RULES_CHARS))
-  }
-  if (bundle.globalRules.length) {
-    const blocks = bundle.globalRules.map((r) => `[Global ${r.name}]\n${r.content}`)
-    sections.push(truncateClean(blocks.join('\n\n'), MAX_GLOBAL_RULES_CHARS))
-  }
-  return sections.join('\n\n')
+  return truncateClean(blocks.join('\n\n'), limit)
 }

@@ -26,7 +26,7 @@ const HEADER_UNSAFE_RE = /[\r\n\x00-\x1f\x7f]/
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const REDIRECT_SECRET_HEADERS = ['authorization', 'x-api-key', 'x-goog-api-key']
 const GEMINI_THINKING_LEVEL_RE = /(?:^|\/)gemini-(?:[3-9]|\d{2,}|neon|carbon|hydrogen|argon)(?:$|[._-])/i
-const DEFAULT_MAX_TOKENS = 4096
+const DEFAULT_MAX_TOKENS = 8192
 
 export function validateBaseUrl(kind: SourceKind, rawUrl: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
   if (kind !== 'openai' && kind !== 'anthropic' && kind !== 'gemini') {
@@ -198,9 +198,12 @@ function buildRequest(
   baseUrl: string,
   apiKey: string,
   input: CompletionInput,
-  includeEffort: boolean
+  options: { includeEffort: boolean; includeTemperature: boolean }
 ): { url: string; init: RequestInit } {
-  const effort: Effort = includeEffort ? input.effort : ''
+  const effort: Effort = options.includeEffort ? input.effort : ''
+  const temperature = options.includeTemperature && typeof input.temperature === 'number' && Number.isFinite(input.temperature)
+    ? input.temperature
+    : undefined
   const key = apiKey.trim()
   if (key && HEADER_UNSAFE_RE.test(key)) {
     throw new ProviderError('auth', t('API 密钥包含非法字符，请重新填写。', 'The API key has invalid characters. Enter it again.'))
@@ -221,6 +224,7 @@ function buildRequest(
       max_tokens: DEFAULT_MAX_TOKENS,
       stream: false
     }
+    if (temperature !== undefined) body.temperature = temperature
     if (effort) body.reasoning_effort = effort
     return {
       url: `${baseUrl}/chat/completions`,
@@ -240,10 +244,11 @@ function buildRequest(
       model: input.model.trim(),
       system: input.system,
       messages: [{ role: 'user', content: input.prompt }],
-      max_tokens: effort ? budgets[effort] + DEFAULT_MAX_TOKENS : DEFAULT_MAX_TOKENS,
+      max_tokens: effort ? Math.max(DEFAULT_MAX_TOKENS, budgets[effort] + 4096) : DEFAULT_MAX_TOKENS,
       stream: false
     }
     if (effort) body.thinking = { type: 'enabled', budget_tokens: budgets[effort] }
+    else if (temperature !== undefined) body.temperature = temperature
     return {
       url: `${anthropicRoot(baseUrl)}/messages`,
       init: { method: 'POST', headers, body: JSON.stringify(body) }
@@ -257,6 +262,7 @@ function buildRequest(
   }
   if (key) headers['x-goog-api-key'] = key
   const generationConfig: Record<string, unknown> = { maxOutputTokens: DEFAULT_MAX_TOKENS }
+  if (temperature !== undefined) generationConfig.temperature = temperature
   if (effort) {
     if (GEMINI_THINKING_LEVEL_RE.test(modelId)) {
       generationConfig.thinkingConfig = { thinkingLevel: effort.toUpperCase() }
@@ -293,22 +299,34 @@ export async function callHttpCompletion(options: {
   const timeoutMs = options.input.timeoutMs ?? HTTP_TIMEOUT_MS
   const scoped = createTimeoutSignal(options.input.signal, timeoutMs)
 
-  const attempt = async (includeEffort: boolean): Promise<Response> => {
-    const req = buildRequest(options.kind, checked.baseUrl, options.apiKey, options.input, includeEffort)
+  let includeEffort = Boolean(options.input.effort)
+  let includeTemperature = typeof options.input.temperature === 'number' && Number.isFinite(options.input.temperature)
+
+  const attempt = async (): Promise<Response> => {
+    const req = buildRequest(options.kind, checked.baseUrl, options.apiKey, options.input, {
+      includeEffort,
+      includeTemperature
+    })
     return fetchWithSafeRedirects(fetchFn, req.url, { ...req.init, signal: scoped.signal })
   }
 
   try {
-    let response = await attempt(Boolean(options.input.effort))
-    if (!response.ok && (response.status === 400 || response.status === 422) && options.input.effort) {
+    let response = await attempt()
+    for (let retries = 0; retries < 2 && !response.ok && (response.status === 400 || response.status === 422); retries++) {
       const rawErr = await response.text().catch(() => '')
-      if (/reasoning|thinking|effort|unsupported|unknown.*param/i.test(rawErr)) {
-        response = await attempt(false)
-      } else {
-        const msg = extractErrorMessage(rawErr, options.apiKey)
-        const info = classifyHttpStatus(response.status, msg)
-        throw new ProviderError(info.code, info.message, response.status)
+      if (includeEffort && /reasoning|thinking|effort|unsupported|unknown.*param/i.test(rawErr)) {
+        includeEffort = false
+        response = await attempt()
+        continue
       }
+      if (includeTemperature && /temperature/i.test(rawErr)) {
+        includeTemperature = false
+        response = await attempt()
+        continue
+      }
+      const msg = extractErrorMessage(rawErr, options.apiKey)
+      const info = classifyHttpStatus(response.status, msg)
+      throw new ProviderError(info.code, info.message, response.status)
     }
 
     if (!response.ok) {

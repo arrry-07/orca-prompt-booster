@@ -27,43 +27,53 @@ export interface ModelRef {
 }
 
 export type Effort = '' | 'low' | 'medium' | 'high'
-
-/** How much a rewrite may add: tidy the wording, fill the gaps, or write a full request. */
-export type Level = 'light' | 'medium' | 'detailed'
-export const LEVELS: readonly Level[] = ['light', 'medium', 'detailed']
+export type RewriteIntensity = 'light' | 'balanced' | 'structured'
+export type OutputDetail = 'concise' | 'balanced' | 'detailed'
 
 /** Kept in `orca.storage` under `settings`; missing or invalid fields fall back to the defaults. */
 export interface Settings {
   primary: ModelRef | null
   fallback: ModelRef | null
   effort: Effort
-  /** `ask` shows the three levels in a popup before each rewrite. */
-  level: 'ask' | Level
   projectContext: boolean
-  history: 'off' | 'auto' | 'always'
+  history: boolean
   historyTurns: number // 1–20
   historyMaxChars: number // 1000–64000
   historyCode: boolean
   globalRules: boolean
-  askQuestions: boolean
   instructions: string // at most 1000 characters
   hotkey: string // '' turns the shortcut off
+  /** `'auto'` detects from draft/composer, `'off'` disables model adaptation, or a profile id forces one. */
+  targetAdaptation: string
+  /** `'generic'` falls back to base enhancer rules when unmatched, or a profile id sets a default fallback profile. */
+  unmatchedFallback: string
+  rewriteIntensity: RewriteIntensity
+  outputDetail: OutputDetail
+  preserveFormat: boolean
+  appendModelConstraints: boolean
+  /** Optional custom path to `profiles.json`; empty uses the shared Magpie SSOT path. */
+  profilesPath: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   primary: { sourceId: 'claude', model: 'haiku' },
   fallback: null,
-  effort: 'low',
-  level: 'ask',
+  effort: '',
   projectContext: true,
-  history: 'auto',
+  history: false,
   historyTurns: 6,
-  historyMaxChars: 8000,
+  historyMaxChars: 16000,
   historyCode: true,
   globalRules: false,
-  askQuestions: true,
   instructions: '',
-  hotkey: 'Alt+Shift+E'
+  hotkey: 'Alt+Shift+E',
+  targetAdaptation: 'auto',
+  unmatchedFallback: 'generic',
+  rewriteIntensity: 'balanced',
+  outputDetail: 'balanced',
+  preserveFormat: true,
+  appendModelConstraints: true,
+  profilesPath: ''
 }
 
 export const MAX_DRAFT_CHARS = 8000
@@ -75,36 +85,60 @@ export interface Turn {
   text: string
 }
 
-export interface Question {
-  question: string
-  options: string[] // 2–4
-}
-
-export interface Answer {
-  question: string
-  answer: string // '' when the person skipped it
-}
-
 export interface EnhanceRequest {
   requestId: string
-  level: Level
   /** The draft, with images and references replaced by ⟦1⟧, ⟦2⟧, … */
   draft: string
   placeholders: number
   /** Oldest first, text only; the worker trims it to the settings. */
   turns: Turn[]
-  answers?: Answer[]
-  /** The person pressed "skip": rewrite without asking. */
-  skipQuestions?: boolean
+  /** Optional target model label read from the active chat composer button (e.g. "DeepSeek V4.1 Flash 高, Codex"). */
+  targetModel?: string
 }
 
 export type ErrorCode =
   | 'no-model' | 'auth' | 'quota' | 'rate-limit' | 'network' | 'timeout'
   | 'empty' | 'refused' | 'truncated' | 'placeholders' | 'too-long' | 'cancelled' | 'unknown'
 
+export type ModelMatchReason =
+  | 'explicit-draft'
+  | 'detected-model'
+  | 'forced'
+  | 'fallback'
+  | 'disabled'
+  | 'unmatched'
+
+export interface ModelMatchInfo {
+  detectedLabel: string
+  profileId: string | null
+  profileLabel: string | null
+  reason: ModelMatchReason
+}
+
+export interface ModelProfileSummary {
+  id: string
+  label: string
+  doc: string
+  ruleCount: number
+  matchPatterns: string[]
+}
+
+export interface ModelProfilesSnapshot {
+  path: string
+  loaded: boolean
+  source?: 'ssot' | 'builtin'
+  profiles: ModelProfileSummary[]
+}
+
 export type EnhanceResult =
-  | { status: 'ok'; prompt: string; model: ModelRef; tokens: number | null; usedFallback: boolean }
-  | { status: 'ask'; questions: Question[] }
+  | {
+      status: 'ok'
+      prompt: string
+      model: ModelRef
+      tokens: number | null
+      usedFallback: boolean
+      match?: ModelMatchInfo
+    }
   /** `message` is a finished sentence in the interface language that says what to do next. */
   | { status: 'error'; code: ErrorCode; message: string }
 
@@ -129,7 +163,7 @@ export type PageMessage =
   | ({ type: 'enhance' } & EnhanceRequest)
   | { type: 'cancel'; requestId: string }
   /** From the small menu beside the button. */
-  | { type: 'set'; settings: Partial<Pick<Settings, 'primary' | 'level' | 'history' | 'historyTurns'>> }
+  | { type: 'set'; settings: Partial<Pick<Settings, 'primary' | 'history' | 'historyTurns'>> }
 
 export type WorkerMessage =
   | { type: 'config'; settings: Settings; models: ModelOption[] }
@@ -142,6 +176,8 @@ export interface PanelState {
   sources: Source[]
   /** `no-port`: Orca was not started with --remote-debugging-port. */
   connection: 'connected' | 'connecting' | 'no-port'
+  modelProfiles?: ModelProfilesSnapshot
+  lastMatch?: ModelMatchInfo | null
 }
 
 declare module 'orca' {

@@ -22,7 +22,7 @@
 .pb-spin { transform-origin: 12px 12px; animation: pb-spin .9s linear infinite; }
 @keyframes pb-spin { to { transform: rotate(360deg); } }
 
-/* Menu, question box and bubbles: Orca's popover. They hang off <html> because the composer card
+/* Menu and bubbles: Orca's popover. They hang off <html> because the composer card
    clips its children. */
 .pb-float {
   position: fixed; z-index: 50; box-sizing: border-box; overflow-y: auto; -webkit-app-region: no-drag;
@@ -38,7 +38,7 @@
 .pb-float button, .pb-float input { margin: 0; font: inherit; color: inherit; outline: none; }
 .pb-float button { border: 0; background: transparent; cursor: pointer; }
 .pb-float button:disabled { opacity: .4; cursor: default; }
-.pb-float :is(button, input[type='text']):focus-visible, .pb-opt input:focus-visible + span {
+.pb-float :is(button, input[type='text']):focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent);
 }
 .pb-float svg { flex-shrink: 0; width: 1rem; height: 1rem; }
@@ -59,7 +59,7 @@
 .pb-bubble:has(button) { padding-right: .375rem; }
 .pb-float .pb-use { padding: 0 .375rem; border-radius: 6px; font-weight: 500; }
 .pb-float .pb-x { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.25rem; padding: 0; border-radius: 4px; color: var(--muted-foreground); }
-.pb-float :is(.pb-use, .pb-x, .pb-item, .pb-text, .pb-step button):hover:not(:disabled) { background: var(--accent); color: var(--accent-foreground); }
+.pb-float :is(.pb-use, .pb-x, .pb-item, .pb-step button):hover:not(:disabled) { background: var(--accent); color: var(--accent-foreground); }
 
 /* menu */
 .pb-float.pb-menu { display: flex; flex-direction: column; overflow: hidden; width: 20rem; max-width: calc(100vw - 16px); padding: .25rem; }
@@ -83,33 +83,6 @@
 .pb-step { display: inline-flex; align-items: center; gap: .25rem; font-variant-numeric: tabular-nums; }
 .pb-step span { min-width: 1.75rem; text-align: center; }
 .pb-float .pb-step button { width: 1.5rem; height: 1.5rem; padding: 0; border: 1px solid var(--input); border-radius: 6px; line-height: 1; }
-
-/* question box */
-.pb-ask { container-type: inline-size; display: flex; flex-direction: column; gap: .75rem; margin: 0; padding: .75rem .875rem; }
-.pb-ask fieldset { flex-shrink: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
-.pb-ask legend { margin-bottom: .375rem; padding: 0; font-weight: 500; }
-.pb-opts { display: flex; flex-wrap: wrap; gap: .375rem; }
-.pb-opt { position: relative; display: inline-flex; cursor: pointer; }
-.pb-opt input { position: absolute; opacity: 0; pointer-events: none; }
-.pb-opt span { padding: .1875rem .625rem; border: 1px solid var(--input); border-radius: 8px; }
-.pb-opt:hover span { background: var(--accent); color: var(--accent-foreground); }
-.pb-opt input:checked + span { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
-.pb-float .pb-other { flex: 1 1 10rem; min-width: 0; padding: .1875rem .625rem; border: 1px solid var(--input); border-radius: 8px; background: transparent; }
-.pb-other::placeholder { color: var(--muted-foreground); }
-.pb-levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
-@container (max-width: 32rem) { .pb-levels { grid-template-columns: 1fr; } }
-.pb-float .pb-level { display: flex; flex-direction: column; gap: .125rem; padding: .5rem .75rem; border: 1px solid var(--input); border-radius: 8px; text-align: left; }
-.pb-float .pb-level:hover, .pb-float .pb-level:focus { border-color: var(--primary); background: var(--accent); }
-.pb-level-name { display: flex; justify-content: space-between; font-weight: 500; }
-.pb-level kbd { color: var(--muted-foreground); font: inherit; font-weight: 400; }
-.pb-keep { display: inline-flex; align-items: center; gap: .375rem; font-size: .8125rem; cursor: pointer; }
-.pb-keep input { accent-color: var(--primary); }
-.dark .pb-keep input { color-scheme: dark; }
-.pb-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
-.pb-hint { margin-right: auto; color: var(--muted-foreground); font-size: .75rem; }
-.pb-float .pb-text, .pb-float .pb-solid { padding: .25rem .75rem; border-radius: 8px; font-weight: 500; }
-.pb-float .pb-solid { background: var(--primary); color: var(--primary-foreground); }
-.pb-float .pb-solid:hover { opacity: .9; }
 
 @media (prefers-reduced-motion: reduce) {
   .pb-float { animation-name: none; }

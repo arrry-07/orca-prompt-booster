@@ -1,10 +1,19 @@
 // Settings panel: which model rewrites, what goes along with the draft, and the model sources.
 import {
-  atom, Badge, Button, Callout, Card, Collapsible, env, Field, Input, plugin, RadioGroup, read, Row, Select,
+  atom, Badge, Button, Callout, Card, Collapsible, env, Field, Input, plugin, read, Row, Select,
   set, Slider, Spinner, Stack, Switch, Tab, Tabs, Text, Textarea, update, type PanelContext
 } from 'orca'
 import { setLocale, t } from './i18n.ts'
-import type { ModelRef, PanelState, Settings, Source, SourceKind } from './protocol.ts'
+import type {
+  ModelMatchInfo,
+  ModelRef,
+  OutputDetail,
+  PanelState,
+  RewriteIntensity,
+  Settings,
+  Source,
+  SourceKind
+} from './protocol.ts'
 
 type Slot = 'primary' | 'fallback'
 type ModelList = { models: string[]; error?: string; loading?: boolean }
@@ -32,6 +41,7 @@ const form = atom<Form | null>(null)
 const removing = atom('')
 const instructions = atom<string | null>(null)
 const hotkey = atom<string | null>(null)
+const profilesPathDraft = atom<string | null>(null)
 
 /** Runs a worker request and shows why it failed instead of failing silently. */
 async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
@@ -225,7 +235,7 @@ function tidyHotkey(text: string): string | null {
 }
 
 function contextTab({ settings }: PanelState) {
-  const toggle = (key: 'projectContext' | 'historyCode' | 'globalRules' | 'askQuestions', label: string, description: string) => (
+  const toggle = (key: 'projectContext' | 'history' | 'historyCode' | 'globalRules', label: string, description: string) => (
     <Stack gap="xs">
       <Switch label={label} checked={settings[key]} onChange={(value) => save({ [key]: value })} />
       <Text muted size="sm">{description}</Text>
@@ -236,37 +246,26 @@ function contextTab({ settings }: PanelState) {
   const tidy = tidyHotkey(typed)
   return (
     <Stack gap="md">
-      <Select
-        label={t('增强力度', 'Level')}
-        value={settings.level}
-        options={[{ value: 'ask', label: t('每次弹窗让我选', 'Ask me each time') }, { value: 'light', label: t('轻度润色：只理顺语句', 'Light: tidy the wording') }, { value: 'medium', label: t('适度增强：补上缺的关键点', 'Medium: fill key gaps') }, { value: 'detailed', label: t('详细扩写：写成完整需求', 'Detailed: write a full request') }]}
-        onChange={(value) => save({ level: value as Settings['level'] })}
-      />
-      {toggle('askQuestions', t('缺信息时先问我', 'Ask when something is missing'), t('只有你知道、又会影响结果的事，弹窗问最多 3 题，可以跳过。', 'A popup asks at most three questions that only you can answer and that change the result. You can skip them.'))}
-      {toggle('projectContext', t('带上项目信息', 'Include project facts'), t('规则文件、目录结构、用到的技术、还没提交的改动。', 'Rule files, folder structure, tech stack and uncommitted changes.'))}
-      <Field label={t('带上聊天记录', 'Include chat history')} description={t('让“刚才第二种”这类说法能被看懂。', 'So that “the second option” can be understood.')}>
-        <RadioGroup
-          label={t('带上聊天记录', 'Include chat history')}
-          labelHidden
-          value={settings.history}
-          options={[{ value: 'off', label: t('不带', 'Never') }, { value: 'auto', label: t('自动：草稿长或提到“刚才、上面”时才带', 'Automatic: when the draft is long or refers to earlier messages') }, { value: 'always', label: t('每次都带', 'Always') }]}
-          onChange={(value) => save({ history: value as Settings['history'] })}
-        />
-      </Field>
-      {settings.history === 'off' ? null : (
+      {toggle('projectContext', t('注入项目规则与工作区上下文', 'Include project rules & workspace context'), t('默认开启。自动读取脱敏截断后的项目根规则文件（AGENTS.md / CLAUDE.md / GEMINI.md）、目录结构、技术栈与 Git 变更路径。', 'Enabled by default. Includes redacted, length-capped root rule files (AGENTS.md / CLAUDE.md / GEMINI.md), directory layout, tech stack, and Git status paths.'))}
+      {settings.projectContext ? (
         <Stack gap="md">
-          <Slider label={t('最多带几轮对话', 'Maximum turns')} min={1} max={20} step={1} showValue value={settings.historyTurns} onChange={(value) => save({ historyTurns: value })} />
-          <Slider label={t('聊天记录最多多少字', 'Maximum characters')} min={1000} max={64000} step={1000} showValue value={settings.historyMaxChars} onChange={(value) => save({ historyMaxChars: value })} />
-          {toggle('historyCode', t('聊天记录保留代码块', 'Keep code blocks in the history'), t('关掉可以省一些额度。', 'Turn this off to save tokens.'))}
+          {toggle('history', t('包含最近对话上下文', 'Include recent conversation history'), t('默认关闭。开启后在改写草稿时附带当前会话最近对话（自动脱敏并优先保留最新回复）。', 'Disabled by default. Includes recent turns from the current conversation when rewriting your draft (redacted, prioritizing the latest reply).'))}
+          {settings.history ? (
+            <Stack gap="md">
+              <Slider label={t('附带对话轮数', 'Conversation turns')} min={1} max={20} step={1} showValue value={settings.historyTurns} onChange={(value) => save({ historyTurns: value })} />
+              <Slider label={t('上下文长度上限', 'Context length limit')} min={1000} max={64000} step={1000} showValue value={settings.historyMaxChars} onChange={(value) => save({ historyMaxChars: value })} />
+              {toggle('historyCode', t('保留对话中的代码块', 'Keep code blocks in history'), t('开启后保留短代码块并折叠超长代码块；关闭后统一替换为 [code block]。', 'Keeps short code blocks and folds oversized ones; when off, replaces them with [code block].'))}
+            </Stack>
+          ) : null}
         </Stack>
-      )}
-      {toggle('globalRules', t('带上全局规则', 'Include global rules'), t('你给 AI 助手写的全局约定，一起作为改写参考。', 'The rules you wrote for your AI assistants in your home folder, used as reference.'))}
-      <Field label={t('额外要求', 'Extra instructions')} description={t('比如“用中文”“写短一点”。最多 1000 字。', 'For example “write in English” or “keep it short”. At most 1,000 characters.')}>
+      ) : null}
+      {toggle('globalRules', t('同时读取用户级全局规则', 'Also read user global rules'), t('默认关闭。开启后额外读取 ~/.gemini、~/.claude、~/.agents、~/.codex 下的个人全局规则（自动脱敏并限制长度）。', 'Disabled by default. Also reads redacted, length-capped personal global rules under ~/.gemini, ~/.claude, ~/.agents, and ~/.codex.'))}
+      <Field label={t('自定义改写偏好（可选）', 'Custom rewrite instructions (optional)')} description={t('比如“用中文”“写短一点”。最多 1000 字。', 'For example “write in English” or “keep it short”. At most 1,000 characters.')}>
         <Stack gap="sm">
-          <Textarea label={t('额外要求', 'Extra instructions')} labelHidden rows={4} maxLength={1000} value={extra} onChange={(value) => set(instructions, value)} />
+          <Textarea label={t('自定义改写偏好（可选）', 'Custom rewrite instructions (optional)')} labelHidden rows={4} maxLength={1000} value={extra} onChange={(value) => set(instructions, value)} />
           {extra === settings.instructions ? null : (
             <Row>
-              <Button size="sm" onPress={() => save({ instructions: extra }).then((ok) => { if (ok && read(instructions) === extra) set(instructions, null) })}>{t('保存要求', 'Save instructions')}</Button>
+              <Button size="sm" onPress={() => save({ instructions: extra }).then((ok) => { if (ok && read(instructions) === extra) set(instructions, null) })}>{t('保存偏好', 'Save instructions')}</Button>
             </Row>
           )}
         </Stack>
@@ -358,6 +357,195 @@ function sourceRow(source: Source) {
   )
 }
 
+function matchReasonLabel(reason: ModelMatchInfo['reason']): string {
+  switch (reason) {
+    case 'explicit-draft': return t('草稿显式指定', 'Explicitly named in draft')
+    case 'detected-model': return t('输入框当前模型', 'Detected from composer')
+    case 'forced': return t('设置强制指定', 'Forced in settings')
+    case 'fallback': return t('未命中后回退默认档案', 'Fallback profile')
+    case 'disabled': return t('已关闭模型适配', 'Adaptation disabled')
+    default: return t('未命中，使用通用改写', 'Unmatched (generic rewrite)')
+  }
+}
+
+function adaptationTab({ settings, modelProfiles, lastMatch }: PanelState) {
+  const catalog = modelProfiles?.profiles ?? []
+  const profileOptions = catalog.map((p) => ({ value: p.id, label: p.label }))
+  const targetOptions = [
+    { value: 'auto', label: t('自动识别当前目标模型（推荐）', 'Auto-detect target model (recommended)') },
+    { value: 'off', label: t('关闭，仅使用通用改写', 'Off (generic rewrite only)') },
+    ...profileOptions
+  ]
+  const fallbackOptions = [
+    { value: 'generic', label: t('退回通用改写', 'Fall back to generic rewrite') },
+    ...profileOptions
+  ]
+  const typedPath = read(profilesPathDraft) ?? settings.profilesPath
+  const isCustomOrAuto = (value: string, options: { value: string; label: string }[]) =>
+    options.some((o) => o.value === value) ? options : [...options, { value, label: value }]
+
+  return (
+    <Stack gap="md">
+      <Card title={t('目标模型适配策略', 'Target model adaptation')}>
+        <Stack gap="sm">
+          <Select
+            label={t('目标模型匹配模式', 'Target model matching')}
+            value={settings.targetAdaptation}
+            options={isCustomOrAuto(settings.targetAdaptation, targetOptions)}
+            onChange={(value) => save({ targetAdaptation: value })}
+          />
+          <Text muted size="sm">
+            {t(
+              '自动模式优先级：草稿显式点名 > 输入框当前选中模型 > 下方未命中回退。严格按具体模型匹配，避免跨系列串配。',
+              'Auto priority: explicit model mention in draft > active composer model > fallback below. Matches concrete models strictly.'
+            )}
+          </Text>
+          <Select
+            label={t('未识别模型时的回退行为', 'Fallback when unmatched')}
+            value={settings.unmatchedFallback}
+            options={isCustomOrAuto(settings.unmatchedFallback, fallbackOptions)}
+            onChange={(value) => save({ unmatchedFallback: value })}
+          />
+        </Stack>
+      </Card>
+
+      <Card title={t('改写参数调节', 'Rewrite parameters')}>
+        <Stack gap="sm">
+          <Select
+            label={t('改写强度', 'Rewrite intensity')}
+            value={settings.rewriteIntensity}
+            options={[
+              { value: 'light', label: t('轻度润色（尽量保留原句）', 'Light (minimal edits)') },
+              { value: 'balanced', label: t('均衡增强（默认）', 'Balanced (default)') },
+              { value: 'structured', label: t('深度结构化（拆清目标/约束/验收）', 'Structured (goal / constraints / verification)') }
+            ]}
+            onChange={(value) => save({ rewriteIntensity: value as RewriteIntensity })}
+          />
+          <Select
+            label={t('输出详略', 'Output detail')}
+            value={settings.outputDetail}
+            options={[
+              { value: 'concise', label: t('精简紧凑', 'Concise') },
+              { value: 'balanced', label: t('适中（默认）', 'Balanced (default)') },
+              { value: 'detailed', label: t('详尽明确（显式写清边界与验收）', 'Detailed (explicit bounds & checks)') }
+            ]}
+            onChange={(value) => save({ outputDetail: value as OutputDetail })}
+          />
+          <Stack gap="xs">
+            <Switch
+              label={t('保留原始格式', 'Preserve original format')}
+              checked={settings.preserveFormat}
+              onChange={(value) => save({ preserveFormat: value })}
+            />
+            <Text muted size="sm">
+              {t('关闭后允许按目标模型最偏好的结构重排（如编号步骤、标题或扁平 XML）。', 'When off, allows reorganizing layout to fit the target model (numbered steps, headings, or flat XML).')}
+            </Text>
+          </Stack>
+          <Stack gap="xs">
+            <Switch
+              label={t('追加模型专属行为约束', 'Append model-specific guardrails')}
+              checked={settings.appendModelConstraints}
+              onChange={(value) => save({ appendModelConstraints: value })}
+            />
+            <Text muted size="sm">
+              {t('如 DeepSeek 防过度思考约束、GPT-6 反过度防御、Kimi 禁改测试、Gemini 证据优先与连败换策。', 'Such as anti-overthinking for DeepSeek, anti-over-defensive coding for GPT-6, no test deletion for Kimi, and evidence-first checks for Gemini.')}
+            </Text>
+          </Stack>
+        </Stack>
+      </Card>
+
+      <Card title={t('最近一次模型识别结果', 'Latest model detection')}>
+        {lastMatch ? (
+          <Stack gap="xs">
+            <Row gap="sm" wrap>
+              <Badge>{lastMatch.profileLabel ?? t('通用改写', 'Generic')}</Badge>
+              <Text size="sm" muted>{matchReasonLabel(lastMatch.reason)}</Text>
+            </Row>
+            <Text size="sm" muted>
+              {t(
+                `识别到的输入框模型标签：${lastMatch.detectedLabel || '（无）'}`,
+                `Detected composer model label: ${lastMatch.detectedLabel || '(none)'}`
+              )}
+            </Text>
+          </Stack>
+        ) : (
+          <Text size="sm" muted>
+            {t('尚未执行过提示词增强；在聊天框点一次增强后，这里会显示实际识别和命中的模型档案。', 'No enhancement run yet. Click Enhance in a chat box to inspect the detected model and matched profile here.')}
+          </Text>
+        )}
+      </Card>
+
+      <Card title={t('模型规则源（SSOT / 内置默认）', 'Model profiles source (SSOT / built-in)')}>
+        <Stack gap="sm">
+          <Row gap="sm" wrap>
+            <Badge tone={modelProfiles?.loaded ? 'success' : 'warning'}>
+              {modelProfiles?.loaded
+                ? modelProfiles.source === 'builtin'
+                  ? t(`已加载 ${catalog.length} 个内置模型档案`, `${catalog.length} built-in profiles loaded`)
+                  : t(`已加载 ${catalog.length} 个模型档案`, `${catalog.length} profiles loaded`)
+                : t('未读取到规则文件（当前回退通用改写）', 'Rules file not loaded (using generic rewrite)')}
+            </Badge>
+          </Row>
+          {modelProfiles?.path ? (
+            <Text size="sm" muted>
+              {modelProfiles.source === 'builtin'
+                ? t('当前使用内置默认 9 型号档案；如需自定义可填写外部 profiles.json 路径。', 'Using built-in 9-model defaults; set a custom profiles.json path below to override.')
+                : t(`当前路径：${modelProfiles.path}`, `Active path: ${modelProfiles.path}`)}
+            </Text>
+          ) : null}
+          <Field
+            label={t('自定义 profiles.json 路径（可选）', 'Custom profiles.json path (optional)')}
+            description={t('留空时优先读取 MODEL_PROMPT_PROFILES / 本地共享 profiles.json，不存在则自动使用内置 9 型号默认档案。', 'Leave empty to load MODEL_PROMPT_PROFILES / local profiles.json when present, or built-in 9-model defaults otherwise.')}
+          >
+            <Stack gap="sm">
+              <Input
+                label={t('自定义 profiles.json 路径（可选）', 'Custom profiles.json path (optional)')}
+                labelHidden
+                value={typedPath}
+                placeholder={t('留空自动检测或使用内置默认档案', 'Auto-detect or built-in defaults')}
+                onChange={(value) => set(profilesPathDraft, value)}
+              />
+              {typedPath === settings.profilesPath ? null : (
+                <Row gap="sm">
+                  <Button
+                    size="sm"
+                    onPress={() =>
+                      save({ profilesPath: typedPath.trim() }).then((ok) => {
+                        if (ok && read(profilesPathDraft) === typedPath) set(profilesPathDraft, null)
+                      })
+                    }
+                  >
+                    {t('保存路径', 'Save path')}
+                  </Button>
+                </Row>
+              )}
+            </Stack>
+          </Field>
+          {catalog.length ? (
+            <Stack gap="xs">
+              {catalog.map((profile) => (
+                <Collapsible
+                  title={`${profile.label} (${profile.id})`}
+                  description={t(`${profile.ruleCount} 条改写规则`, `${profile.ruleCount} rewrite rules`)}
+                >
+                  <Stack gap="xs">
+                    <Text size="sm" muted>
+                      {t(`匹配表达式：${profile.matchPatterns.join(', ') || '—'}`, `Match patterns: ${profile.matchPatterns.join(', ') || '—'}`)}
+                    </Text>
+                    {profile.doc ? (
+                      <Text size="sm" muted>{t(`说明文档：${profile.doc}`, `Reference doc: ${profile.doc}`)}</Text>
+                    ) : null}
+                  </Stack>
+                </Collapsible>
+              ))}
+            </Stack>
+          ) : null}
+        </Stack>
+      </Card>
+    </Stack>
+  )
+}
+
 function sourceTab({ sources }: PanelState) {
   const data = read(form)
   return (
@@ -392,6 +580,7 @@ export default function Panel() {
           {data.connection === 'connecting' ? <Text muted size="sm">{t('正在连接聊天页面…', 'Connecting to the chat page…')}</Text> : null}
           <Tabs label={t('设置分类', 'Settings')} defaultValue="model">
             <Tab value="model" label={t('模型', 'Models')}>{modelTab(data)}</Tab>
+            <Tab value="adaptation" label={t('模型适配', 'Profiles')}>{adaptationTab(data)}</Tab>
             <Tab value="context" label={t('参考内容', 'Context')}>{contextTab(data)}</Tab>
             <Tab value="sources" label={t('来源', 'Sources')}>{sourceTab(data)}</Tab>
           </Tabs>

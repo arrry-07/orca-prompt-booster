@@ -133,12 +133,6 @@ const DRAFT = '帮我把订单列表弄快一点，就按刚才第二种来，�
 const BETTER = '优化订单列表的加载速度，采用分页方案：\\n- 每页 50 条，滚动到底再加载下一页\\n- 样式参考 ⟦1⟧\\n- 不要改数据库结构'
 const draft = `mock.editor().type({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '${DRAFT}' }, mock.chip('nativeChatImageReference', '图片 1')] }] }); mock.dom().focus()`
 const busy = `${draft}; mock.button().click()`
-const questions = JSON.stringify([
-  { question: '会员要收费吗？', options: ['先免费，注册就是会员', '按月收费', '一次性买断'] },
-  { question: '会员能多得到什么？', options: ['看专属内容', '下单打折', '两样都要'] },
-  { question: '用什么方式登录？', options: ['手机号验证码', '邮箱和密码'] }
-])
-
 const SCENES: Record<string, string> = {
   empty: '',
   idle: draft,
@@ -146,8 +140,6 @@ const SCENES: Record<string, string> = {
   done: `${busy}; mock.reply(mock.ok('${BETTER}'))`,
   pending: `${busy}; mock.editor().type('我又改了一下草稿'); mock.reply(mock.ok('${BETTER}'))`,
   error: `${busy}; mock.reply({ status: 'error', code: 'auth', message: 'Magpie 拒绝了这次请求：密钥无效。到“提示词增强”面板里检查密钥。' })`,
-  level: `mock.config({ level: 'ask' }); ${busy}`,
-  ask: `mock.editor().type('给我的网站加个会员功能'); mock.dom().focus(); mock.button().click(); mock.reply({ status: 'ask', questions: ${questions} })`,
   menu: `${draft}; mock.caret().click()`
 }
 
@@ -172,7 +164,7 @@ if (process.argv[1] === import.meta.filename) {
       await mock.click('mock.button()', true)
       await save(`${theme}-hover`)
 
-      for (const name of ['idle', 'menu', 'level', 'ask', 'pending']) {
+      for (const name of ['idle', 'menu', 'pending']) {
         await mock.load(400, 620)
         await mock.run(`document.documentElement.className = '${theme}'; mock.scope().querySelector('[data-compact]').dataset.compact = 'true'; ${SCENES[name]}`)
         await save(`${theme}-narrow-${name}`)

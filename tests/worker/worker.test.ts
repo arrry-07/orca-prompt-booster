@@ -6,21 +6,37 @@ import { createBridge, type ConnectionState } from '../../src/bridge.ts'
 import { findPort, type CdpClient, type Target } from '../../src/cdp.ts'
 import { activateWithOptions, deactivate } from '../../src/main.ts'
 import { BINDING, PAGE_GLOBAL, type PageMessage, type WorkerMessage } from '../../src/protocol.ts'
-import { parsePageMessage } from '../../src/settings.ts'
+import { parsePageMessage, sanitizeSettings } from '../../src/settings.ts'
 
 test('parsePageMessage validates untrusted page payloads strictly', () => {
   assert.equal(parsePageMessage('not-json'), null)
   assert.equal(parsePageMessage({ type: 'unknown' }), null)
   assert.deepEqual(parsePageMessage({ type: 'ready', locale: 'zh-CN' }), { type: 'ready', locale: 'zh-CN' })
   assert.deepEqual(parsePageMessage({ type: 'ready', locale: '<img>' }), { type: 'ready' })
-  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: -1, turns: [] }), null)
-  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'ask', placeholders: 0, turns: [] }), null)
-  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', level: 'light', placeholders: 0, turns: [] })?.type, 'enhance')
-  assert.equal(parsePageMessage({ type: 'set', settings: { level: 'huge' } }), null)
-  assert.deepEqual(parsePageMessage({ type: 'set', settings: { level: 'ask' } }), { type: 'set', settings: { level: 'ask' } })
+  assert.equal(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', placeholders: -1, turns: [] }), null)
+  assert.deepEqual(parsePageMessage({ type: 'enhance', requestId: '1', draft: 'hi', placeholders: 0, turns: [] }), {
+    type: 'enhance',
+    requestId: '1',
+    draft: 'hi',
+    placeholders: 0,
+    turns: []
+  })
+  assert.equal(parsePageMessage({ type: 'set', settings: { level: 'light' } }), null)
+  assert.equal(parsePageMessage({ type: 'set', settings: { history: 'always' } }), null)
   assert.equal(parsePageMessage({ type: 'set', settings: { projectContext: false } }), null)
-  const validSet = parsePageMessage(JSON.stringify({ type: 'set', settings: { history: 'always', historyTurns: 99 } }))
-  assert.deepEqual(validSet, { type: 'set', settings: { history: 'always', historyTurns: 20 } })
+  const validSet = parsePageMessage(JSON.stringify({ type: 'set', settings: { history: true, historyTurns: 99 } }))
+  assert.deepEqual(validSet, { type: 'set', settings: { history: true, historyTurns: 20 } })
+})
+
+test('sanitizeSettings drops legacy level/askQuestions and migrates legacy history strings', () => {
+  const fromAlways = sanitizeSettings({ level: 'detailed', askQuestions: true, history: 'always' })
+  assert.equal('level' in fromAlways, false)
+  assert.equal('askQuestions' in fromAlways, false)
+  assert.equal(fromAlways.history, true)
+
+  assert.equal(sanitizeSettings({ history: 'auto' }).history, false)
+  assert.equal(sanitizeSettings({ history: 'off' }).history, false)
+  assert.equal(sanitizeSettings({ history: true }).history, true)
 })
 
 test('findPort returns null when recorded DevToolsActivePort is dead and no fallback pid is live', async () => {
@@ -113,7 +129,7 @@ test('worker keeps secrets strictly in orca.secrets, updates status bar on no-po
       return new Response(JSON.stringify({ data: [{ id: 'group/minimax-m4' }] }), { status: 200 })
     }
     return new Response(JSON.stringify({
-      choices: [{ message: { content: '{"status":"ok","prompt":"done"}' }, finish_reason: 'stop' }],
+      choices: [{ message: { content: 'done' }, finish_reason: 'stop' }],
       usage: { total_tokens: 12 }
     }), { status: 200 })
   }
@@ -183,7 +199,6 @@ test('worker keeps secrets strictly in orca.secrets, updates status bar on no-po
   hooks.onMessage?.('t1', {
     type: 'enhance',
     requestId: 'r-cancel',
-    level: 'medium',
     draft: draftText,
     placeholders: 0,
     turns: []
@@ -217,7 +232,7 @@ test('the worker speaks the language the page reports, and remembers it', async 
   }, { host })
   const status = () => JSON.stringify(host.callsOf('statusBar.update').at(-1))
   const empty = async () => {
-    receive('t1', { type: 'enhance', requestId: 'r', level: 'light', draft: ' ', placeholders: 0, turns: [] })
+    receive('t1', { type: 'enhance', requestId: 'r', draft: ' ', placeholders: 0, turns: [] })
     await new Promise((r) => setTimeout(r, 40))
     const last = sent.at(-1)
     return last?.type === 'result' && last.result.status === 'error' ? last.result.message : ''

@@ -1,4 +1,4 @@
-// Prompt Booster inside Orca's page: the button beside Send, its menu, the question box and the bubbles.
+// Prompt Booster inside Orca's page: the button beside Send, its menu, and the bubbles.
 // Injected over DevTools; talks to the worker through window.__promptBoosterSend (see src/protocol.ts).
 ;(() => {
   window.__promptBooster?.dispose()
@@ -7,8 +7,8 @@
   const root = document.documentElement
   const aborter = new AbortController()
   const mounts = new Map() // ProseMirror element -> { box, main, caret, editor, repaint }
-  const chats = new Map() // chat id -> { id, job?, pending?, undo?, ask?, bubble? }
-  let settings = { primary: null, level: 'ask', history: 'auto', historyTurns: 6, hotkey: 'Alt+Shift+E' }
+  const chats = new Map() // chat id -> { id, job?, pending?, undo?, bubble? }
+  let settings = { primary: null, projectContext: true, history: false, historyTurns: 6, hotkey: 'Alt+Shift+E' }
   let models = []
   let menu = null // { el, anchor, dom, back }
   let hovered = null
@@ -152,28 +152,54 @@
     return nodes.length > 200 ? t('图片和引用超过 200 个，没法改写', 'Drafts with more than 200 images and references can’t be rewritten') : null
   }
 
+  const MODEL_HINT_RE = /(deepseek|cc-deepseek|1214|1017|gpt|6\.3|6\.2|astra|sol|kimi|k3\.2|k3\.1|kmodel|flash-text|minimax|gemini|neon|helium|carbon)/i
+  const AGENT_HINT_RE = /(antigravity|codex|claude)/i
+  const NON_MODEL_BTN_RE = /(登录|聊天记录|上下文|权限|附加|听写|增强|还原|停止|复制|sign in|login|history|context|permission|attach|dictat|enhance|restore|stop|copy)/i
+
+  function targetModelOf(dom) {
+    const scope = dom.closest(SCOPE)
+    if (!scope) return ''
+    let fallback = ''
+    for (const btn of scope.querySelectorAll('button')) {
+      if (btn.closest('[data-pb]') || !shown(btn)) continue
+      const label = (btn.getAttribute('aria-label') || btn.textContent || '').replace(/\s+/g, ' ').trim()
+      if (!label || NON_MODEL_BTN_RE.test(label)) continue
+      if (MODEL_HINT_RE.test(label)) return label.slice(0, 200)
+      if (!fallback && AGENT_HINT_RE.test(label)) fallback = label.slice(0, 200)
+    }
+    return fallback
+  }
+
   function start(dom, editor, chat) {
     if (!editor.getText().trim()) return
     const now = capture(editor)
     const no = refusal(now)
     if (no) return say(chat, no)
     hush(chat)
-    chat.job = { ...now, turns: settings.history === 'off' ? [] : turnsOf(dom), level: settings.level }
-    if (settings.level === 'ask') pickLevel(chat)
-    else request(chat)
+    chat.job = {
+      ...now,
+      turns: settings.projectContext && settings.history ? turnsOf(dom) : [],
+      targetModel: targetModelOf(dom)
+    }
+    request(chat)
   }
 
-  function request(chat, extra) {
-    const { draft, nodes, turns, level } = chat.job
+  function request(chat) {
+    const { draft, nodes, turns, targetModel } = chat.job
     chat.job.requestId = crypto.randomUUID()
-    post({ type: 'enhance', requestId: chat.job.requestId, level, draft, placeholders: nodes.length, turns, ...extra })
+    post({
+      type: 'enhance',
+      requestId: chat.job.requestId,
+      draft,
+      placeholders: nodes.length,
+      turns,
+      ...(targetModel ? { targetModel } : {})
+    })
   }
 
   function cancel(chat) {
     if (chat.job.requestId) post({ type: 'cancel', requestId: chat.job.requestId })
     chat.job = null
-    chat.ask?.remove()
-    chat.ask = null
   }
 
   function receive(message) {
@@ -186,7 +212,6 @@
     const chat = [...chats.values()].find((c) => c.job?.requestId === message.requestId)
     if (!chat) return // cancelled
     const { result } = message
-    if (result.status === 'ask') return ask(chat, result.questions)
     const job = chat.job
     chat.job = null
     if (result.status === 'ok') finish(chat, job, result)
@@ -194,11 +219,12 @@
     sync()
   }
 
-  function finish(chat, job, { prompt, model, tokens, usedFallback }) {
+  function finish(chat, job, { prompt, model, tokens, usedFallback, match }) {
     const doc = build(prompt, job.nodes)
     if (!doc) return say(chat, t('结果里的图片或引用标记对不上，草稿没有改动。请再试一次', 'The rewrite lost track of an image or reference. Your draft is unchanged. Please try again'), { ms: 8000, error: true })
     const name = models.find((m) => m.sourceId === model.sourceId && m.model === model.model)?.label ?? model.model
-    const used = [name, tokens !== null && `${tokens.toLocaleString('en-US')} token`, usedFallback && t('主用模型失败，换了备用', 'main model failed, used the fallback')].filter(Boolean).join(' · ')
+    const targetTag = match?.profileLabel ? t(`适配 ${match.profileLabel}`, `for ${match.profileLabel}`) : ''
+    const used = [name, targetTag, tokens !== null && `${tokens.toLocaleString('en-US')} token`, usedFallback && t('主用模型失败，换了备用', 'main model failed, used the fallback')].filter(Boolean).join(' · ')
     const result = { doc, used }
     const dom = findDom(chat.id)
     // Only an untouched draft in the same chat is replaced; otherwise the person decides.
@@ -222,91 +248,6 @@
     const same = after === JSON.stringify(before)
     chat.undo = same ? null : { before, after }
     say(chat, same ? t(`已经很清楚，没有改动 · ${used}`, `Already clear, nothing changed · ${used}`) : used)
-  }
-
-  // ---------------------------------------------------------------- level and question boxes
-
-  const levelCards = () => [
-    ['light', t('轻度润色', 'Light'), t('只理顺语句，不加内容', 'Tidy the wording, add nothing')],
-    ['medium', t('适度增强', 'Medium'), t('补上缺的关键点，保持简短', 'Fill key gaps, stay short')],
-    ['detailed', t('详细扩写', 'Detailed'), t('写成分条的完整需求', 'A full, structured request')]
-  ]
-  let lastLevel = 'light'
-
-  /** Asks how much the rewrite may add. Number keys pick too; the last pick has the focus. */
-  function pickLevel(chat) {
-    const keep = h('input', { type: 'checkbox' })
-    const pick = (level) => {
-      lastLevel = level
-      if (keep.checked) choose({ level })
-      el.remove()
-      chat.ask = null
-      const dom = findDom(chat.id)
-      // The draft may have changed while the box was open; rewrite what is there now.
-      if (dom) Object.assign(chat.job, capture(mounts.get(dom).editor))
-      chat.job.level = level
-      const no = refusal(chat.job)
-      if (chat.job.draft.trim() && !no) request(chat)
-      else {
-        chat.job = null
-        if (no) say(chat, no)
-      }
-      dom?.focus()
-      sync()
-    }
-    const cards = levelCards().map(([level, name, hint], index) => h('button', { type: 'button', class: 'pb-level', 'data-level': level, onclick: () => pick(level) },
-      h('span', { class: 'pb-level-name' }, name, h('kbd', {}, String(index + 1))), h('span', { class: 'pb-hint' }, hint)))
-    const el = h('div', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': t('选择增强力度', 'Choose a level'), 'data-pb': true, hidden: true, onkeydown: (event) => {
-      const index = cards.indexOf(document.activeElement)
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
-      if (cards[event.key - 1]) pick(cards[event.key - 1].dataset.level)
-      else if (step && index >= 0) cards[(index + step + cards.length) % cards.length].focus()
-      else return
-      event.preventDefault()
-    } },
-      h('div', { class: 'pb-levels' }, ...cards),
-      h('div', { class: 'pb-foot' }, h('span', { class: 'pb-hint' }, t('Esc 取消', 'Esc to cancel')), h('label', { class: 'pb-keep' }, keep, t('以后都用这档，不再问', 'Always use this, don’t ask'))))
-    open(chat, el, cards.find((card) => card.dataset.level === lastLevel))
-  }
-
-  function ask(chat, questions) {
-    const form = h('form', { class: 'pb-float pb-ask', role: 'dialog', 'aria-label': t('增强前先确认', 'Before rewriting'), 'data-pb': true, hidden: true })
-    const rows = questions.slice(0, 3).map(({ question, options }, index) => {
-      const other = h('input', { type: 'text', class: 'pb-other', maxlength: 1000, placeholder: t('自己填…', 'Your own answer…'), 'aria-label': t(`${question}（自己填）`, `${question} (your own answer)`), oninput: () => radios.forEach((r) => (r.checked = false)) })
-      const radios = options.map((option) => h('input', { type: 'radio', name: `${chat.job.requestId}-${index}`, value: option, onchange: () => (other.value = '') }))
-      form.append(h('fieldset', {}, h('legend', {}, question), h('div', { class: 'pb-opts' }, ...radios.map((r) => h('label', { class: 'pb-opt' }, r, h('span', {}, r.value))), other)))
-      return { question, answer: () => other.value.trim() || radios.find((r) => r.checked)?.value || '' }
-    })
-    const reply = (extra) => {
-      form.remove()
-      chat.ask = null
-      request(chat, extra)
-      findDom(chat.id)?.focus()
-      sync()
-    }
-    form.onsubmit = (event) => {
-      event.preventDefault()
-      reply({ answers: rows.map((row) => ({ question: row.question, answer: row.answer() })) })
-    }
-    form.append(h('div', { class: 'pb-foot' },
-      h('span', { class: 'pb-hint' }, t('Esc 取消', 'Esc to cancel')),
-      h('button', { type: 'button', class: 'pb-text', onclick: () => reply({ skipQuestions: true }) }, t('跳过，直接增强', 'Skip')),
-      h('button', { type: 'submit', class: 'pb-solid' }, t('继续', 'Continue'))))
-    open(chat, form, form.querySelector('input'))
-  }
-
-  function open(chat, el, first) {
-    chat.ask = el
-    root.append(el)
-    sync()
-
-    // Take the keyboard only if the person is not busy typing something else.
-    const dom = findDom(chat.id)
-    if (!dom) return
-    const { editor, box } = mounts.get(dom)
-    const at = document.activeElement
-    const free = !at || at === document.body || dom.contains(at) || box.contains(at)
-    if (free && !editor.view?.composing && signature(editor) === chat.job.before) first.focus()
   }
 
   // ---------------------------------------------------------------- bubbles, tooltip, placing
@@ -336,24 +277,15 @@
 
   function layout() {
     for (const chat of chats.values()) {
-      if (!chat.ask && !chat.bubble) continue
+      const bubble = chat.bubble
+      if (!bubble) continue
       const dom = findDom(chat.id)
       const card = dom && cardOf(dom).getBoundingClientRect()
-      if (chat.ask) {
-        chat.ask.hidden = !dom
-        if (dom) {
-          chat.ask.style.width = `${Math.min(card.width, 704)}px`
-          place(chat.ask, card.top, card.left + chat.ask.offsetWidth)
-        }
-      }
-      const bubble = chat.bubble
-      if (bubble) {
-        bubble.el.hidden = !dom || !!chat.ask
-        if (bubble.el.hidden) continue
-        place(bubble.el, card.top, mounts.get(dom).box.getBoundingClientRect().right)
-        // Counts from the moment it can be read, not while its chat is away.
-        if (bubble.ms) bubble.timer ||= setTimeout(() => hush(chat), bubble.ms)
-      }
+      bubble.el.hidden = !dom
+      if (bubble.el.hidden) continue
+      place(bubble.el, card.top, mounts.get(dom).box.getBoundingClientRect().right)
+      // Counts from the moment it can be read, not while its chat is away.
+      if (bubble.ms) bubble.timer ||= setTimeout(() => hush(chat), bubble.ms)
     }
     if (menu) {
       if (!menu.anchor.isConnected || !shown(menu.anchor)) closeMenu()
@@ -434,17 +366,15 @@
     }
     if (!models.length) list.append(h('div', { class: 'pb-empty' }, t('还没有可用模型。打开侧边栏的“提示词增强”面板添加来源。', 'No models yet. Open the Prompt Booster panel in the sidebar to add a source.')))
 
-    const { level, history, historyTurns } = settings
-    const levels = [['ask', t('每次问', 'Ask')], ['light', t('轻', 'Light')], ['medium', t('中', 'Medium')], ['detailed', t('详', 'Detailed')]]
-    const modes = [['off', t('关', 'Off')], ['auto', t('自动', 'Auto')], ['always', t('总是', 'Always')]]
-    const step = (delta, sign, name) => button(name, { 'aria-label': name, disabled: history === 'off' || historyTurns + delta < 1 || historyTurns + delta > 20, onclick: () => choose({ historyTurns: settings.historyTurns + delta }) }, sign)
+    const { projectContext, history, historyTurns } = settings
+    const historyActive = Boolean(projectContext && history)
+    const modes = [[false, 'off', t('关', 'Off')], [true, 'on', t('开', 'On')]]
+    const step = (delta, sign, name) => button(name, { 'aria-label': name, disabled: !historyActive || historyTurns + delta < 1 || historyTurns + delta > 20, onclick: () => choose({ historyTurns: settings.historyTurns + delta }) }, sign)
     el.append(
       list,
       h('div', { class: 'pb-sep' }),
-      h('div', { class: 'pb-row' }, h('span', {}, t('增强力度', 'Level')), h('span', { class: 'pb-seg', role: 'group', 'aria-label': t('增强力度', 'Level') },
-        ...levels.map(([value, text]) => button(value, { 'aria-pressed': String(level === value), onclick: () => choose({ level: value }) }, text)))),
       h('div', { class: 'pb-row' }, h('span', {}, t('带上聊天记录', 'Chat history')), h('span', { class: 'pb-seg', role: 'group', 'aria-label': t('带上聊天记录', 'Chat history') },
-        ...modes.map(([value, text]) => button(value, { 'aria-pressed': String(history === value), onclick: () => choose({ history: value }) }, text)))),
+        ...modes.map(([value, key, text]) => button(key, { disabled: !projectContext, 'aria-pressed': String(historyActive === value), onclick: () => choose({ history: value }) }, text)))),
       h('div', { class: 'pb-row' }, h('span', {}, t('最多几轮', 'Maximum turns')), h('span', { class: 'pb-step' }, step(-1, '−', t('少一轮', 'One turn less')), h('span', {}, String(historyTurns)), step(1, '+', t('多一轮', 'One turn more')))))
 
     list.scrollTop = top
@@ -554,13 +484,7 @@
         eat()
         return closeMenu()
       }
-      const id = event.target.closest?.(SCOPE)?.dataset.nativeChatComposerScope
-      const chat = [...chats.values()].find((c) => c.ask && (c.ask.contains(event.target) || c.id === id))
-      if (!chat) return
-      eat()
-      cancel(chat)
-      findDom(chat.id)?.focus()
-      return sync()
+      return
     }
     if (menu?.el.contains(event.target) && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       eat()
@@ -588,7 +512,6 @@
     for (const dom of [...mounts.keys()]) unmount(dom)
     for (const chat of chats.values()) {
       hush(chat)
-      chat.ask?.remove()
     }
     chats.clear()
     tip.remove()

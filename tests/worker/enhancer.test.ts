@@ -1,14 +1,19 @@
-import { resolve } from 'node:path'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import {
-  buildEnhancementPayload,
-  computeMayAsk,
+  buildEnhancementMessages,
   enhanceDraft,
-  maxChars,
+  ENHANCE_TEMPERATURE,
+  MAX_ENHANCE_INPUT_BYTES,
   parseEnhancementResponse,
   validatePlaceholders
 } from '../../src/enhancer.ts'
-import { DEFAULT_SETTINGS, LEVELS, type EnhanceRequest, type Level, type ModelRef } from '../../src/protocol.ts'
+import { systemPrompt } from '../../src/prompt.ts'
+import { loadModelProfiles, matchTargetModelProfile, resolveTargetModelProfile, summarizeModelProfiles } from '../../src/model-profiles.ts'
+import { DEFAULT_SETTINGS, type EnhanceRequest, type ModelRef } from '../../src/protocol.ts'
+import { parsePageMessage, sanitizeSettings } from '../../src/settings.ts'
 import { ProviderError } from '../../src/providers/types.ts'
 
 const PRIMARY: ModelRef = { sourceId: 'magpie', model: 'group/minimax-m4' }
@@ -17,7 +22,6 @@ const FALLBACK: ModelRef = { sourceId: 'magpie', model: 'auto/deepseek-v4.1-flas
 function makeReq(overrides: Partial<EnhanceRequest> = {}): EnhanceRequest {
   return {
     requestId: 'req-1',
-    level: 'detailed',
     draft: '帮我修一下登录报错',
     placeholders: 0,
     turns: [],
@@ -25,156 +29,190 @@ function makeReq(overrides: Partial<EnhanceRequest> = {}): EnhanceRequest {
   }
 }
 
-test('may_ask is false when askQuestions is off, answers present, or skipQuestions is true', () => {
-  assert.equal(computeMayAsk({ ...DEFAULT_SETTINGS, askQuestions: true }, makeReq()), true)
-  assert.equal(computeMayAsk({ ...DEFAULT_SETTINGS, askQuestions: false }, makeReq()), false)
-  assert.equal(computeMayAsk(DEFAULT_SETTINGS, makeReq({ skipQuestions: true })), false)
-  assert.equal(
-    computeMayAsk(DEFAULT_SETTINGS, makeReq({ answers: [{ question: '要改哪里？', answer: '登录页' }] })),
-    false
-  )
+test('systemPrompt aligns with agy-powertools and gates placeholder rule on placeholders > 0', () => {
+  const base = systemPrompt()
+  assert.match(base, /You are a Prompt Enhancer for an autonomous AI coding agent\./)
+  assert.match(base, /Output ONLY the rewritten prompt draft/)
+  assert.match(base, /NEVER invent or inject unmentioned technical solutions/)
+  assert.doesNotMatch(base, /⟦1⟧/)
+  assert.doesNotMatch(base, /ambiguous, use/)
+
+  const withFallback = systemPrompt({ fallbackLanguage: 'Simplified Chinese' })
+  assert.match(withFallback, /If the draft language is ambiguous, use Simplified Chinese\./)
+
+  const withPlaceholders = systemPrompt({ placeholders: 2, fallbackLanguage: 'English' })
+  assert.match(withPlaceholders, /Preserve every placeholder token \(⟦1⟧, ⟦2⟧, \.\.\.\) verbatim/)
+  assert.match(withPlaceholders, /If the draft language is ambiguous, use English\./)
 })
 
-test('buildEnhancementPayload uses prompt.ts field names and merges global rules into project_context', () => {
-  const payload = buildEnhancementPayload({
-    req: makeReq({
-      draft: '就按刚才说的继续改',
-      turns: [{ role: 'user', text: '把按钮改成圆角' }, { role: 'assistant', text: '好的，已规划圆角方案' }]
-    }),
-    settings: { ...DEFAULT_SETTINGS, history: 'auto', instructions: '简洁一点' },
-    projectContext: 'Project: demo\n\n[Global ~/.claude/CLAUDE.md]\n用中文回答'
+test('buildEnhancementMessages uses PowerTools JSON fields, gates history on projectContext && history, and keeps global rules independent', () => {
+  const bundle = {
+    os: 'Windows',
+    projectName: 'demo',
+    gitBranch: 'main',
+    techStack: ['Node.js'],
+    topEntries: ['src/'],
+    changedFiles: ['M src/a.ts'],
+    projectRules: [{ name: 'AGENTS.md', content: 'Use strict mode.' }],
+    globalRules: [{ name: '~/.claude/CLAUDE.md', content: 'Reply in Chinese.' }]
+  }
+  const turns = [{ role: 'user' as const, text: '把按钮改成圆角' }, { role: 'assistant' as const, text: '好的，已规划圆角方案' }]
+
+  const full = buildEnhancementMessages({
+    req: makeReq({ draft: '继续改', turns }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true, globalRules: true, instructions: '简洁一点' },
+    contextBundle: bundle
   })
-  assert.equal(payload.draft, '就按刚才说的继续改')
-  assert.equal(payload.may_ask, true)
-  assert.equal(payload.project_context, 'Project: demo\n\n[Global ~/.claude/CLAUDE.md]\n用中文回答')
-  assert.equal(payload.custom_instructions, '简洁一点')
-  assert.ok(payload.recent_conversation?.includes('把按钮改成圆角'))
+  assert.equal(full.payload.user_draft, '继续改')
+  assert.equal(full.payload.custom_rewrite_instructions, '简洁一点')
+  assert.ok(full.payload.workspace_context?.includes('Project: demo'))
+  assert.ok(full.payload.project_rules?.includes('[AGENTS.md]'))
+  assert.ok(full.payload.user_global_rules?.includes('[~/.claude/CLAUDE.md]'))
+  assert.ok(full.payload.recent_conversation?.includes('把按钮改成圆角'))
+
+  // projectContext off disables workspace_context, project_rules, AND recent_conversation,
+  // while user_global_rules stays independently controlled by globalRules.
+  const globalOnly = buildEnhancementMessages({
+    req: makeReq({ draft: '继续改', turns }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: false, history: true, globalRules: true },
+    contextBundle: bundle
+  })
+  assert.equal(globalOnly.payload.workspace_context, undefined)
+  assert.equal(globalOnly.payload.project_rules, undefined)
+  assert.equal(globalOnly.payload.recent_conversation, undefined)
+  assert.ok(globalOnly.payload.user_global_rules?.includes('Reply in Chinese.'))
+
+  // Default settings (projectContext true, history false) omit recent_conversation.
+  const defaultMsg = buildEnhancementMessages({
+    req: makeReq({ draft: '就按刚才说的继续改', turns }),
+    settings: DEFAULT_SETTINGS,
+    contextBundle: bundle
+  })
+  assert.ok(defaultMsg.payload.workspace_context?.includes('Project: demo'))
+  assert.equal(defaultMsg.payload.recent_conversation, undefined)
+  assert.equal(defaultMsg.payload.user_global_rules, undefined)
 })
 
-test('each level gets its own instructions, room to write and material', async () => {
-  const seen = async (level: Level, draft: string) => {
-    let input = { system: '', prompt: '' }
-    await enhanceDraft({
-      req: makeReq({ level, draft }),
-      settings: { ...DEFAULT_SETTINGS, primary: PRIMARY },
-      workspacePath: resolve(import.meta.dirname, '../..'),
-      callModel: async (_ref, sent) => {
-        input = sent
-        return { text: JSON.stringify({ status: 'ok', prompt: draft }), finishReason: 'stop', tokens: 1 }
+test('buildEnhancementMessages enforces MAX_ENHANCE_INPUT_BYTES and preserves newest conversation tail', () => {
+  const turns = Array.from({ length: 10 }, (_, i) => ({
+    role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    text: `TURN_${i}_` + '<&>'.repeat(5000)
+  }))
+  const built = buildEnhancementMessages({
+    req: makeReq({ draft: '继续', turns }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true, historyMaxChars: 64000 },
+    contextBundle: null
+  })
+  assert.ok(Buffer.byteLength(built.system) + Buffer.byteLength(built.prompt) <= MAX_ENHANCE_INPUT_BYTES)
+  assert.ok(built.payload.recent_conversation?.includes('TURN_9_'))
+})
+
+test('enhanceDraft collects globalRules even when projectContext is off and passes temperature 0.25', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-enh-'))
+  const ws = join(base, 'ws')
+  try {
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'AGENTS.md'), 'WS rule', 'utf8')
+    let seen: { system: string; prompt: string; temperature?: number } | null = null
+    const result = await enhanceDraft({
+      req: makeReq({ draft: '修个 bug' }),
+      settings: { ...DEFAULT_SETTINGS, primary: PRIMARY, projectContext: false, globalRules: false },
+      workspacePath: ws,
+      fallbackLanguage: 'Simplified Chinese',
+      callModel: async (_ref, input) => {
+        seen = input
+        return { text: '请修复该 bug。', finishReason: 'stop', tokens: 10 }
       }
     })
-    return { system: input.system, payload: JSON.parse(input.prompt) }
+    assert.equal(result.status, 'ok')
+    assert.ok(seen)
+    assert.equal(seen!.temperature, ENHANCE_TEMPERATURE)
+    assert.match(seen!.system, /Simplified Chinese/)
+    const parsed = JSON.parse(seen!.prompt)
+    assert.equal(parsed.user_draft, '修个 bug')
+    assert.equal(parsed.workspace_context, undefined)
+    assert.equal(parsed.project_rules, undefined)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
   }
-  const [light, medium, detailed] = await Promise.all(LEVELS.map((level) => seen(level, '导出太慢了优化一下')))
-  assert.match(light.system, /轻度润色/)
-  assert.match(medium.system, /适度增强/)
-  assert.match(detailed.system, /详细扩写/)
-  assert.equal(new Set([light.system, medium.system, detailed.system]).size, 3)
-  assert.deepEqual([light, medium, detailed].map((s) => s.payload.may_ask), [false, true, true])
-  assert.deepEqual([light, medium, detailed].map((s) => s.payload.max_chars), [29, 89, undefined])
-  assert.deepEqual([light, medium, detailed].map((s) => 'project_context' in s.payload), [false, true, true])
-  // Long drafts keep their conditions; answers to the questions widen the limit.
-  assert.equal(maxChars(makeReq({ level: 'light', draft: 'x'.repeat(1000) })), 1200)
-  assert.equal(maxChars(makeReq({ level: 'medium', draft: 'x'.repeat(1000), answers: [{ question: '?', answer: 'y'.repeat(50) }] })), 2050)
 })
 
-test('parses ok and ask JSON including code fences and thinking tags', () => {
+test('parseEnhancementResponse parses plain text directly and strips thinking tags, preamble, and outer fence', () => {
   const ok = parseEnhancementResponse({
-    rawText: '<think>分析一下</think>\n```json\n{"status":"ok","prompt":"请修复登录报错并补充回归测试。"}\n```',
-    originalDraft: '修登录报错',
+    rawText: '<think>分析一下</think>\n改写后的提示词：\n```\n请修复 src/login.ts 中的空指针异常。\n```',
+    originalDraft: '修登录空指针',
     placeholders: 0,
-    mayAsk: true,
     model: PRIMARY,
     tokens: 123,
     usedFallback: false
   })
   assert.deepEqual(ok, {
     status: 'ok',
-    prompt: '请修复登录报错并补充回归测试。',
+    prompt: '请修复 src/login.ts 中的空指针异常。',
     model: PRIMARY,
     tokens: 123,
     usedFallback: false
   })
 
-  const ask = parseEnhancementResponse({
-    rawText: '先判断一下：\n{"status":"ask","questions":[{"question":"改哪个端？","options":["桌面端","移动端","桌面端"]}]}',
-    originalDraft: '改一下主题',
+  const fencedDraft = parseEnhancementResponse({
+    rawText: '```ts\nconsole.log(1)\n```',
+    originalDraft: '```ts\nconsole.log(1)\n```',
     placeholders: 0,
-    mayAsk: true,
     model: PRIMARY,
-    tokens: 90,
+    tokens: 10,
     usedFallback: false
   })
-  assert.deepEqual(ask, {
-    status: 'ask',
-    questions: [{ question: '改哪个端？', options: ['桌面端', '移动端'] }]
-  })
-
-  const askBlocked = parseEnhancementResponse({
-    rawText: '{"status":"ask","questions":[{"question":"改哪个端？","options":["桌面端","移动端"]}]}',
-    originalDraft: '改一下主题',
-    placeholders: 0,
-    mayAsk: false,
-    model: PRIMARY,
-    tokens: 90,
-    usedFallback: false
-  })
-  assert.equal(askBlocked.status, 'error')
-})
-
-test('falls back cleanly on non-JSON plain text and strips preamble and outer fence', () => {
-  const plain = parseEnhancementResponse({
-    rawText: '<thought>ok</thought>\n改写后的提示词：\n```\n请修复 src/login.ts 中的空指针异常。\n```',
-    originalDraft: '修登录空指针',
-    placeholders: 0,
-    mayAsk: true,
-    model: PRIMARY,
-    tokens: 45,
-    usedFallback: false
-  })
-  assert.equal(plain.status, 'ok')
-  if (plain.status === 'ok') {
-    assert.equal(plain.prompt, '请修复 src/login.ts 中的空指针异常。')
+  assert.equal(fencedDraft.status, 'ok')
+  if (fencedDraft.status === 'ok') {
+    assert.equal(fencedDraft.prompt, '```ts\nconsole.log(1)\n```')
   }
+
+  // Unclosed thinking tag returns empty error.
+  const unclosed = parseEnhancementResponse({
+    rawText: '<thought>still thinking...',
+    originalDraft: 'hi',
+    placeholders: 0,
+    model: PRIMARY,
+    tokens: 5,
+    usedFallback: false
+  })
+  assert.equal(unclosed.status, 'error')
+  if (unclosed.status === 'error') assert.equal(unclosed.code, 'empty')
 })
 
-test('detects refusal, truncation, and incomplete JSON', () => {
+test('detects truncation and refusal without false positives on multi-paragraph prompts', () => {
   const truncated = parseEnhancementResponse({
-    rawText: '{"status":"ok","prompt":"说到一半',
+    rawText: '请修复登录',
     finishReason: 'length',
     originalDraft: '帮我写需求',
     placeholders: 0,
-    mayAsk: true,
     model: PRIMARY,
-    tokens: 4096,
+    tokens: 8192,
     usedFallback: false
   })
   assert.equal(truncated.status, 'error')
   if (truncated.status === 'error') assert.equal(truncated.code, 'truncated')
 
-  const partialJson = parseEnhancementResponse({
-    rawText: '{"status":"ok","prompt":"没有闭合',
-    originalDraft: '帮我写需求',
-    placeholders: 0,
-    mayAsk: true,
-    model: PRIMARY,
-    tokens: 100,
-    usedFallback: false
-  })
-  assert.equal(partialJson.status, 'error')
-  if (partialJson.status === 'error') assert.equal(partialJson.code, 'truncated')
-
   const refused = parseEnhancementResponse({
     rawText: '抱歉，我无法完成这个请求。',
     originalDraft: '帮我改下文案',
     placeholders: 0,
-    mayAsk: true,
     model: PRIMARY,
     tokens: 20,
     usedFallback: false
   })
   assert.equal(refused.status, 'error')
   if (refused.status === 'error') assert.equal(refused.code, 'refused')
+
+  const validMultiline = parseEnhancementResponse({
+    rawText: 'Please fix the login error.\nSorry for the inconvenience message shown to users should be replaced.\nVerify both valid and invalid credentials.',
+    originalDraft: 'fix login error',
+    placeholders: 0,
+    model: PRIMARY,
+    tokens: 25,
+    usedFallback: false
+  })
+  assert.equal(validMultiline.status, 'ok')
 })
 
 test('validates placeholders strictly: missing, duplicated, or invented fail', () => {
@@ -184,10 +222,9 @@ test('validates placeholders strictly: missing, duplicated, or invented fail', (
   assert.equal(validatePlaceholders('请把 ⟦1⟧ 移到 ⟦3⟧', 2), false)
 
   const missing = parseEnhancementResponse({
-    rawText: '{"status":"ok","prompt":"请看一下 ⟦1⟧"}',
+    rawText: '请看一下 ⟦1⟧',
     originalDraft: '看 ⟦1⟧ 和 ⟦2⟧',
     placeholders: 2,
-    mayAsk: true,
     model: PRIMARY,
     tokens: 50,
     usedFallback: false
@@ -207,7 +244,7 @@ test('enhanceDraft falls back on primary 429 rate-limit, does not fall back on 4
       if (ref.model === PRIMARY.model) {
         throw new ProviderError('rate-limit', '请求过于频繁被限流，请稍后再试。', 429)
       }
-      return { text: '{"status":"ok","prompt":"请修复登录报错。"}', finishReason: 'stop', tokens: 88 }
+      return { text: '请修复登录报错。', finishReason: 'stop', tokens: 88 }
     }
   })
   assert.equal(calls.length, 2)
@@ -215,6 +252,7 @@ test('enhanceDraft falls back on primary 429 rate-limit, does not fall back on 4
   if (okResult.status === 'ok') {
     assert.equal(okResult.usedFallback, true)
     assert.deepEqual(okResult.model, FALLBACK)
+    assert.equal(okResult.prompt, '请修复登录报错。')
   }
 
   const authCalls: ModelRef[] = []
@@ -248,7 +286,7 @@ test('enhanceDraft honors AbortSignal cancellation', async () => {
   if (result.status === 'error') assert.equal(result.code, 'cancelled')
 })
 
-test('a lost marker is retried once with a reminder, then falls back', async () => {
+test('a lost marker is retried once with an English reminder, then falls back', async () => {
   const run = async (answers: string[]) => {
     const calls: Array<{ model: string; reminded: boolean }> = []
     const result = await enhanceDraft({
@@ -256,8 +294,8 @@ test('a lost marker is retried once with a reminder, then falls back', async () 
       settings: { ...DEFAULT_SETTINGS, projectContext: false, primary: PRIMARY, fallback: FALLBACK },
       workspacePath: '',
       callModel: async (ref, input) => {
-        calls.push({ model: ref.model, reminded: input.system.includes('⟦1⟧ 必须各出现且只出现一次') })
-        return { text: JSON.stringify({ status: 'ok', prompt: answers.shift() }), finishReason: 'stop', tokens: 1 }
+        calls.push({ model: ref.model, reminded: input.system.includes('[Previous attempt error]') })
+        return { text: answers.shift() ?? '', finishReason: 'stop', tokens: 1 }
       }
     })
     return { result, calls }
@@ -268,4 +306,147 @@ test('a lost marker is retried once with a reminder, then falls back', async () 
   const failed = await run(['丢了', '⟦1⟧⟦1⟧', '又丢了'])
   assert.equal(failed.result.status === 'error' && failed.result.code, 'placeholders')
   assert.deepEqual(failed.calls.map((call) => call.model), [PRIMARY.model, PRIMARY.model, FALLBACK.model])
+})
+
+test('matches target-model profiles from built-in defaults or SSOT and injects model-specific rewrite rules', () => {
+  const missingPath = join(tmpdir(), 'nonexistent-model-profiles-portable.json')
+  const profiles = loadModelProfiles(missingPath)
+  assert.equal(profiles.length, 9)
+  assert.equal(matchTargetModelProfile('DeepSeek V4.1 Flash 高, Codex', '修一下登录', profiles)?.id, 'deepseek-v4.1-flash')
+  assert.equal(matchTargetModelProfile('deepseekv4.1flash1214', '修一下登录', profiles)?.id, 'deepseek-v4.1-flash')
+  assert.equal(matchTargetModelProfile('Gemini Neon 高, Antigravity', '改布局', profiles)?.id, 'gemini-4-neon')
+  assert.equal(matchTargetModelProfile('Gemini Helium 中, Antigravity', '摸底源码', profiles)?.id, 'gemini-helium')
+  assert.equal(matchTargetModelProfile('Gemini Carbon 高, Antigravity', '审计死锁', profiles)?.id, 'gemini-4-carbon')
+  assert.equal(matchTargetModelProfile('GPT-6.3 Astra 高, Codex', '查并发锁', profiles)?.id, 'gpt-6.3-astra')
+  assert.equal(matchTargetModelProfile('6.3Astra', '查并发锁', profiles)?.id, 'gpt-6.3-astra')
+  assert.equal(matchTargetModelProfile('GPT-6.2 Sol 中, Codex', '补参数', profiles)?.id, 'gpt-6.2-sol')
+  assert.equal(matchTargetModelProfile('6.2sol', '补参数', profiles)?.id, 'gpt-6.2-sol')
+  assert.equal(matchTargetModelProfile('Kimi K3.2 Flash 低, Codex', '过单测', profiles)?.id, 'kimi-k3.2-flash')
+  assert.equal(matchTargetModelProfile('Kimi K3.1 Pro 高, Codex', '架构规划', profiles)?.id, 'kimi-k3.1-pro')
+  assert.equal(matchTargetModelProfile('MiniMax M4 高, Codex', '审架构', profiles)?.id, 'minimax-m4')
+  // Explicit model mention in draft overrides composer button label.
+  assert.equal(
+    matchTargetModelProfile('Gemini Neon 高, Antigravity', '帮我给 DeepSeek 优化这段排障提示词', profiles)?.id,
+    'deepseek-v4.1-flash'
+  )
+
+  const dsMsg = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath }
+  })
+  assert.match(dsMsg.system, /Target-model adaptation \(DeepSeek-V4\.1-Flash \(1214\)\)/)
+  assert.match(dsMsg.system, /不要过度思考/)
+
+  const parsed = parsePageMessage({
+    type: 'enhance',
+    requestId: 'r-1',
+    draft: 'hello',
+    placeholders: 0,
+    turns: [],
+    targetModel: '  DeepSeek V4.1 Flash 高, Codex  '
+  })
+  assert.ok(parsed && parsed.type === 'enhance')
+  if (parsed && parsed.type === 'enhance') {
+    assert.equal(parsed.targetModel, 'DeepSeek V4.1 Flash 高, Codex')
+  }
+})
+
+test('strictly avoids cross-family misrouting, honors fallback/forced/off modes and rewrite tuning parameters', () => {
+  const profiles = loadModelProfiles()
+  // Unknown GPT-5, legacy Gemini Hydrogen, or generic Codex label must NOT match concrete profiles.
+  assert.equal(matchTargetModelProfile('GPT-5 Turbo, Codex', '修个接口', profiles), null)
+  assert.equal(matchTargetModelProfile('Gemini Hydrogen, Antigravity', '改布局', profiles), null)
+  assert.equal(matchTargetModelProfile('Unknown Model, Codex', '修个接口', profiles), null)
+
+  // Unmatched fallback to a chosen profile vs generic.
+  const fb = resolveTargetModelProfile({
+    targetModel: 'Unknown Model',
+    draft: '修个接口',
+    targetAdaptation: 'auto',
+    unmatchedFallback: 'deepseek-v4.1-flash',
+    profiles
+  })
+  assert.equal(fb.profile?.id, 'deepseek-v4.1-flash')
+  assert.equal(fb.info.reason, 'fallback')
+
+  // Forced profile overrides composer label.
+  const forced = resolveTargetModelProfile({
+    targetModel: 'Gemini Neon 高, Antigravity',
+    draft: '修个接口',
+    targetAdaptation: 'gpt-6.2-sol',
+    profiles
+  })
+  assert.equal(forced.profile?.id, 'gpt-6.2-sol')
+  assert.equal(forced.info.reason, 'forced')
+
+  // Disabled adaptation returns null profile.
+  const off = resolveTargetModelProfile({
+    targetModel: 'DeepSeek V4.1 Flash 高, Codex',
+    draft: '修个接口',
+    targetAdaptation: 'off',
+    profiles
+  })
+  assert.equal(off.profile, null)
+  assert.equal(off.info.reason, 'disabled')
+
+  // Settings sanitization persists valid tuning options (including dotted concrete IDs) and rejects invalid values.
+  const clean = sanitizeSettings({
+    targetAdaptation: 'kimi-k3.2-flash',
+    unmatchedFallback: 'deepseek-v4.1-flash',
+    rewriteIntensity: 'structured',
+    outputDetail: 'detailed',
+    preserveFormat: false,
+    appendModelConstraints: false,
+    profilesPath: 'C:/tmp/profiles.json'
+  })
+  assert.equal(clean.targetAdaptation, 'kimi-k3.2-flash')
+  assert.equal(clean.unmatchedFallback, 'deepseek-v4.1-flash')
+  assert.equal(clean.rewriteIntensity, 'structured')
+  assert.equal(clean.outputDetail, 'detailed')
+  assert.equal(clean.preserveFormat, false)
+  assert.equal(clean.appendModelConstraints, false)
+  assert.equal(clean.profilesPath, 'C:/tmp/profiles.json')
+
+  const bad = sanitizeSettings({
+    targetAdaptation: 'bad value!!',
+    rewriteIntensity: 'turbo',
+    outputDetail: 'huge'
+  })
+  assert.equal(bad.targetAdaptation, 'auto')
+  assert.equal(bad.rewriteIntensity, 'balanced')
+  assert.equal(bad.outputDetail, 'balanced')
+
+  // Tuning parameters take real effect in built system prompt.
+  const tuned = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'GPT-6.2 Sol 中, Codex' }),
+    settings: {
+      ...DEFAULT_SETTINGS,
+      rewriteIntensity: 'structured',
+      outputDetail: 'detailed',
+      preserveFormat: false,
+      appendModelConstraints: false
+    }
+  })
+  assert.equal(tuned.match.profileId, 'gpt-6.2-sol')
+  assert.match(tuned.system, /Rewrite intensity \(structured\)/)
+  assert.match(tuned.system, /Output detail \(detailed\)/)
+  assert.match(tuned.system, /Format adaptation:/)
+  assert.match(tuned.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
+
+  // Built-in 9-model fallback works out of the box when no external profiles.json exists.
+  const missingPath = join(tmpdir(), 'nonexistent-model-profiles-99999.json')
+  const builtinSnap = summarizeModelProfiles(missingPath)
+  assert.equal(builtinSnap.loaded, true)
+  assert.equal(builtinSnap.source, 'builtin')
+  assert.equal(builtinSnap.profiles.length, 9)
+  const builtinMatch = resolveTargetModelProfile({
+    targetModel: 'deepseekv4.1flash1214',
+    draft: '修一下认证竞态',
+    profilesPath: missingPath
+  })
+  assert.equal(builtinMatch.profile?.id, 'deepseek-v4.1-flash')
+  assert.equal(
+    resolveTargetModelProfile({ targetModel: 'GPT-5 Turbo', draft: '修接口', profilesPath: missingPath }).profile,
+    null
+  )
 })

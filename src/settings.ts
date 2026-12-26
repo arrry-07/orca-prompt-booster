@@ -1,12 +1,11 @@
 import {
   DEFAULT_SETTINGS,
-  LEVELS,
   MAX_DRAFT_CHARS,
-  type Answer,
   type Effort,
-  type Level,
   type ModelRef,
+  type OutputDetail,
   type PageMessage,
+  type RewriteIntensity,
   type Settings,
   type SourceKind,
   type Turn
@@ -23,7 +22,6 @@ export const MIN_HISTORY_MAX_CHARS = 1000
 export const MAX_HISTORY_MAX_CHARS = 64000
 export const MAX_TURN_COUNT = 200
 export const MAX_TURN_CHARS = 32000
-export const MAX_ANSWERS = 5
 
 export const VALID_SOURCE_KINDS: readonly SourceKind[] = [
   'openai',
@@ -78,10 +76,34 @@ function parseEffort(value: unknown, fallback: Effort): Effort {
   return value === '' || value === 'low' || value === 'medium' || value === 'high' ? value : fallback
 }
 
-const isLevel = (value: unknown): value is Level => LEVELS.includes(value as Level)
+function parseRewriteIntensity(value: unknown, fallback: RewriteIntensity): RewriteIntensity {
+  return value === 'light' || value === 'balanced' || value === 'structured' ? value : fallback
+}
 
-function parseHistoryMode(value: unknown, fallback: Settings['history']): Settings['history'] {
-  return value === 'off' || value === 'auto' || value === 'always' ? value : fallback
+function parseOutputDetail(value: unknown, fallback: OutputDetail): OutputDetail {
+  return value === 'concise' || value === 'balanced' || value === 'detailed' ? value : fallback
+}
+
+function parseProfileSelection(value: unknown, fallback: string, allowedSpecial: readonly string[]): string {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim()
+  if (!trimmed) return fallback
+  if (allowedSpecial.includes(trimmed)) return trimmed
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(trimmed) ? trimmed : fallback
+}
+
+function parseProfilesPath(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim().slice(0, 512)
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return fallback
+  return trimmed
+}
+
+function parseHistory(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value
+  if (value === 'always') return true
+  if (value === 'off' || value === 'auto') return false
+  return fallback
 }
 
 export function sanitizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): Settings {
@@ -103,9 +125,8 @@ export function sanitizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS
     primary,
     fallback,
     effort: Object.hasOwn(input, 'effort') ? parseEffort(input.effort, base.effort) : base.effort,
-    level: input.level === 'ask' || isLevel(input.level) ? input.level : base.level,
     projectContext: typeof input.projectContext === 'boolean' ? input.projectContext : base.projectContext,
-    history: Object.hasOwn(input, 'history') ? parseHistoryMode(input.history, base.history) : base.history,
+    history: Object.hasOwn(input, 'history') ? parseHistory(input.history, base.history) : base.history,
     historyTurns: Object.hasOwn(input, 'historyTurns')
       ? clampInt(input.historyTurns, MIN_HISTORY_TURNS, MAX_HISTORY_TURNS, base.historyTurns)
       : base.historyTurns,
@@ -114,9 +135,27 @@ export function sanitizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS
       : base.historyMaxChars,
     historyCode: typeof input.historyCode === 'boolean' ? input.historyCode : base.historyCode,
     globalRules: typeof input.globalRules === 'boolean' ? input.globalRules : base.globalRules,
-    askQuestions: typeof input.askQuestions === 'boolean' ? input.askQuestions : base.askQuestions,
     instructions,
-    hotkey
+    hotkey,
+    targetAdaptation: Object.hasOwn(input, 'targetAdaptation')
+      ? parseProfileSelection(input.targetAdaptation, base.targetAdaptation, ['auto', 'off'])
+      : base.targetAdaptation,
+    unmatchedFallback: Object.hasOwn(input, 'unmatchedFallback')
+      ? parseProfileSelection(input.unmatchedFallback, base.unmatchedFallback, ['generic'])
+      : base.unmatchedFallback,
+    rewriteIntensity: Object.hasOwn(input, 'rewriteIntensity')
+      ? parseRewriteIntensity(input.rewriteIntensity, base.rewriteIntensity)
+      : base.rewriteIntensity,
+    outputDetail: Object.hasOwn(input, 'outputDetail')
+      ? parseOutputDetail(input.outputDetail, base.outputDetail)
+      : base.outputDetail,
+    preserveFormat: typeof input.preserveFormat === 'boolean' ? input.preserveFormat : base.preserveFormat,
+    appendModelConstraints: typeof input.appendModelConstraints === 'boolean'
+      ? input.appendModelConstraints
+      : base.appendModelConstraints,
+    profilesPath: Object.hasOwn(input, 'profilesPath')
+      ? parseProfilesPath(input.profilesPath, base.profilesPath)
+      : base.profilesPath
   }
 }
 
@@ -154,19 +193,6 @@ function parseTurns(raw: unknown): Turn[] {
   return out
 }
 
-function parseAnswers(raw: unknown): Answer[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const out: Answer[] = []
-  for (const item of raw.slice(0, MAX_ANSWERS)) {
-    if (!isPlainObject(item)) continue
-    if (typeof item.question !== 'string' || typeof item.answer !== 'string') continue
-    const question = item.question.trim().slice(0, 400)
-    if (!question) continue
-    out.push({ question, answer: item.answer.trim().slice(0, 1000) })
-  }
-  return out.length > 0 ? out : undefined
-}
-
 /** Validates an untrusted message received from the injected page script. */
 export function parsePageMessage(raw: unknown): PageMessage | null {
   let parsed: unknown = raw
@@ -193,7 +219,10 @@ export function parsePageMessage(raw: unknown): PageMessage | null {
 
   if (parsed.type === 'set') {
     if (!isPlainObject(parsed.settings)) return null
-    const patch: Partial<Pick<Settings, 'primary' | 'level' | 'history' | 'historyTurns'>> = {}
+    const patch: Partial<Pick<Settings, 'primary' | 'history' | 'historyTurns'>> = {}
+    for (const key of Object.keys(parsed.settings)) {
+      if (key !== 'primary' && key !== 'history' && key !== 'historyTurns') return null
+    }
     if (Object.hasOwn(parsed.settings, 'primary')) {
       if (parsed.settings.primary === null) patch.primary = null
       else {
@@ -202,15 +231,9 @@ export function parsePageMessage(raw: unknown): PageMessage | null {
         patch.primary = ref
       }
     }
-    if (Object.hasOwn(parsed.settings, 'level')) {
-      const { level } = parsed.settings
-      if (level !== 'ask' && !isLevel(level)) return null
-      patch.level = level
-    }
     if (Object.hasOwn(parsed.settings, 'history')) {
-      const h = parsed.settings.history
-      if (h !== 'off' && h !== 'auto' && h !== 'always') return null
-      patch.history = h
+      if (typeof parsed.settings.history !== 'boolean') return null
+      patch.history = parsed.settings.history
     }
     if (Object.hasOwn(parsed.settings, 'historyTurns')) {
       const t = parsed.settings.historyTurns
@@ -224,24 +247,21 @@ export function parsePageMessage(raw: unknown): PageMessage | null {
   if (parsed.type === 'enhance') {
     const requestId = typeof parsed.requestId === 'string' ? parsed.requestId.trim() : ''
     if (!requestId || requestId.length > 128) return null
-    if (typeof parsed.draft !== 'string' || !isLevel(parsed.level)) return null
+    if (typeof parsed.draft !== 'string') return null
     const placeholders = parsed.placeholders
     if (typeof placeholders !== 'number' || !Number.isInteger(placeholders) || placeholders < 0 || placeholders > 200) {
       return null
     }
-    const answers = parseAnswers(parsed.answers)
-    const skipQuestions = parsed.skipQuestions === true
     // Allow slightly over MAX_DRAFT_CHARS here so enhancer can return `too-long` cleanly.
     const draft = parsed.draft.length > MAX_DRAFT_CHARS * 4 ? parsed.draft.slice(0, MAX_DRAFT_CHARS * 4 + 1) : parsed.draft
+    const targetModel = typeof parsed.targetModel === 'string' ? parsed.targetModel.trim().slice(0, 200) : ''
     return {
       type: 'enhance',
       requestId,
-      level: parsed.level,
       draft,
       placeholders,
       turns: parseTurns(parsed.turns),
-      ...(answers ? { answers } : {}),
-      ...(skipQuestions ? { skipQuestions: true } : {})
+      ...(targetModel ? { targetModel } : {})
     }
   }
 

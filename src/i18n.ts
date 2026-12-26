@@ -9,4 +9,6 @@ export function setLocale(locale: string): boolean {
   return chinese !== before
 }
 
+export const isChinese = (): boolean => chinese
+
 export const t = (zh: string, en: string): string => (chinese ? zh : en)

@@ -1,96 +1,133 @@
 // Prompt assembly, response parsing, placeholder verification, and fallback orchestration.
-// Adapted in part from agy-powertools (MIT, Copyright (c) 2026 WhiteBr1ck and contributors).
+// Aligned with agy-powertools (MIT, Copyright (c) 2026 WhiteBr1ck and contributors).
 import {
   MAX_DRAFT_CHARS,
   type EnhanceRequest,
   type EnhanceResult,
   type ErrorCode,
+  type ModelMatchInfo,
   type ModelRef,
-  type Question,
   type Settings
 } from './protocol.ts'
 import { t } from './i18n.ts'
+import { resolveTargetModelProfile } from './model-profiles.ts'
 import { systemPrompt } from './prompt.ts'
 import {
+  MAX_GLOBAL_RULES_CHARS,
+  MAX_PROJECT_RULES_CHARS,
+  MAX_WORKSPACE_CONTEXT_CHARS,
+  cleanField,
   collectProjectContext,
-  formatProjectContext,
-  redactSensitiveText,
-  shouldIncludeHistory,
-  trimConversationTurns
+  formatRules,
+  formatWorkspaceContext,
+  trimConversationTurns,
+  type ProjectContextBundle
 } from './context.ts'
+import { MAX_INSTRUCTIONS_CHARS } from './settings.ts'
 import { ProviderError, type CompletionOutput } from './providers/types.ts'
+
+export const MAX_ENHANCE_INPUT_BYTES = 320_000
+export const ENHANCE_TEMPERATURE = 0.25
 
 const REASONING_BLOCK_RE = /<(think|thought)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/gi
 const UNCLOSED_LEADING_REASONING_RE = /^\s*<(?:think|thought)(?:\s[^>]*)?>[\s\S]*$/i
 const OUTER_FENCE_RE = /^```[a-zA-Z0-9_-]*[ \t]*\n([\s\S]*?)\n```$/
 const LEADING_PREAMBLE_RE = /^(?:(?:here\s+is|below\s+is)\s+(?:the\s+)?(?:enhanced|improved|rewritten|optimized|refined)\s+prompt|(?:enhanced|improved|rewritten|optimized|refined)\s+prompt|以下是?(?:优化|增强|改写)后的(?:提示词|描述|指令)|(?:优化|增强|改写)后的(?:提示词|描述|指令))\s*[:：]?\s*\n+/i
-const REFUSAL_RE = /^(?:i\s+(?:cannot|can't|am\s+unable\s+to)\s+(?:help|assist|fulfill|complete|rewrite|enhance|comply|process)|sorry,?\s+i\s+(?:cannot|can't)\b|as\s+an\s+ai\b|抱歉[，,]?\s*我(?:无法|不能)|对不起[，,]?\s*我(?:无法|不能)|作为\s*AI\b)/i
+const REFUSAL_ONLY_RE = /^(?:i\s+(?:cannot|can't|am\s+unable)\s+.*|sorry,?\s+i\s+(?:cannot|can't)\b.*|as\s+an\s+ai\b.*|抱歉[，,]?\s*我(?:无法|不能).*|对不起[，,]?\s*我(?:无法|不能).*|作为\s*AI.*)$/i
 const TRUNCATED_REASONS = new Set(['length', 'max_tokens', 'max_output_tokens', 'incomplete'])
 const PLACEHOLDER_RE = /⟦(\d+)⟧/g
 const FALLBACK_CODES = new Set<ErrorCode>(['network', 'rate-limit', 'quota', 'timeout', 'empty', 'placeholders', 'unknown'])
 
 export interface EnhancementPayload {
-  draft: string
-  may_ask: boolean
-  max_chars?: number
-  answers?: Array<{ question: string; answer: string }>
-  project_context?: string
+  user_draft: string
+  custom_rewrite_instructions?: string
+  workspace_context?: string
+  project_rules?: string
+  user_global_rules?: string
   recent_conversation?: string
-  custom_instructions?: string
 }
 
-export function encodePayload(payload: EnhancementPayload): string {
+export function encodePayload(payload: EnhancementPayload | string): string {
   return JSON.stringify(payload).replace(/[<>&]/g, (char) => `\\u00${char.charCodeAt(0).toString(16)}`)
 }
 
-export function computeMayAsk(settings: Settings, req: EnhanceRequest): boolean {
-  if (!settings.askQuestions || req.level === 'light') return false
-  if (req.skipQuestions) return false
-  if (req.answers && req.answers.length > 0) return false
-  return true
-}
-
-/** Keeps short drafts short; a detailed rewrite may take the room it needs. */
-export function maxChars({ level, draft, answers = [] }: EnhanceRequest): number | undefined {
-  if (level === 'light') return Math.max(draft.length + 20, Math.round(draft.length * 1.2))
-  if (level === 'medium') return Math.max(draft.length + 80, draft.length * 2) + answers.reduce((sum, { answer }) => sum + answer.length, 0)
-}
-
-export function buildEnhancementPayload(options: {
+export function buildEnhancementMessages(options: {
   req: EnhanceRequest
   settings: Settings
-  projectContext: string
+  contextBundle?: ProjectContextBundle | null
   extraSecrets?: readonly string[]
-}): EnhancementPayload {
+  fallbackLanguage?: string
+}): { system: string; payload: EnhancementPayload; prompt: string; match: ModelMatchInfo } {
   const extraSecrets = options.extraSecrets ?? []
-  const payload: EnhancementPayload = {
-    draft: redactSensitiveText(options.req.draft, extraSecrets),
-    may_ask: computeMayAsk(options.settings, options.req),
-    max_chars: maxChars(options.req)
+  const { profile: targetModelProfile, info: match } = resolveTargetModelProfile({
+    targetModel: options.req.targetModel,
+    draft: options.req.draft,
+    targetAdaptation: options.settings.targetAdaptation,
+    unmatchedFallback: options.settings.unmatchedFallback,
+    profilesPath: options.settings.profilesPath
+  })
+  const system = systemPrompt({
+    placeholders: options.req.placeholders,
+    fallbackLanguage: options.fallbackLanguage,
+    targetModelProfile,
+    rewriteIntensity: options.settings.rewriteIntensity,
+    outputDetail: options.settings.outputDetail,
+    preserveFormat: options.settings.preserveFormat,
+    appendModelConstraints: options.settings.appendModelConstraints
+  })
+  const fields: Record<string, string> = {}
+  const budget = MAX_ENHANCE_INPUT_BYTES - Buffer.byteLength(system)
+
+  function addField(name: keyof EnhancementPayload, text: string, { maxFieldBytes = budget, keepTail = false } = {}): void {
+    if (!text && name !== 'user_draft') return
+    const fits = (value: string): boolean =>
+      Buffer.byteLength(encodePayload({ ...fields, [name]: value } as unknown as EnhancementPayload)) <= budget
+      && Buffer.byteLength(encodePayload(value)) - 2 <= maxFieldBytes
+    if (fits(text)) {
+      fields[name] = text
+      return
+    }
+    const chars = Array.from(text)
+    let low = 0
+    let high = chars.length
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      const probe = keepTail
+        ? `...${chars.slice(-middle).join('').trimStart()}`
+        : `${chars.slice(0, middle).join('').trimEnd()}...`
+      if (fits(probe)) low = middle
+      else high = middle - 1
+    }
+    if (low) {
+      const value = keepTail
+        ? `...${chars.slice(-low).join('').trimStart()}`
+        : `${chars.slice(0, low).join('').trimEnd()}...`
+      if (fits(value)) fields[name] = value
+    }
   }
-  if (options.req.answers && options.req.answers.length > 0) {
-    payload.answers = options.req.answers.map((item) => ({
-      question: redactSensitiveText(item.question, extraSecrets),
-      answer: redactSensitiveText(item.answer, extraSecrets)
-    }))
+
+  addField('user_draft', cleanField(options.req.draft, MAX_DRAFT_CHARS, extraSecrets), { maxFieldBytes: MAX_DRAFT_CHARS * 4 })
+  addField('custom_rewrite_instructions', cleanField(options.settings.instructions, MAX_INSTRUCTIONS_CHARS, extraSecrets), { maxFieldBytes: MAX_INSTRUCTIONS_CHARS * 4 })
+  if (options.settings.projectContext && options.contextBundle) {
+    addField('workspace_context', formatWorkspaceContext(options.contextBundle, extraSecrets), { maxFieldBytes: MAX_WORKSPACE_CONTEXT_CHARS * 4 })
+    addField('project_rules', formatRules(options.contextBundle.projectRules, MAX_PROJECT_RULES_CHARS, extraSecrets), { maxFieldBytes: MAX_PROJECT_RULES_CHARS * 4 })
   }
-  if (options.projectContext.trim()) {
-    payload.project_context = options.projectContext.trim()
+  if (options.settings.globalRules && options.contextBundle) {
+    addField('user_global_rules', formatRules(options.contextBundle.globalRules, MAX_GLOBAL_RULES_CHARS, extraSecrets), { maxFieldBytes: MAX_GLOBAL_RULES_CHARS * 4 })
   }
-  if (shouldIncludeHistory(options.settings.history, options.req.draft, options.req.turns)) {
+  if (options.settings.projectContext && options.settings.history) {
     const summary = trimConversationTurns(options.req.turns, {
       maxTurns: options.settings.historyTurns,
       maxChars: options.settings.historyMaxChars,
       includeCode: options.settings.historyCode,
       extraSecrets
     })
-    if (summary) payload.recent_conversation = summary
+    // Preserve the tail (newest conversation turns) if serialized UTF-8 escaping hits the total budget.
+    addField('recent_conversation', summary, { keepTail: true })
   }
-  const instructions = options.settings.instructions.trim()
-  if (instructions) {
-    payload.custom_instructions = redactSensitiveText(instructions.slice(0, 1000), extraSecrets)
-  }
-  return payload
+
+  const payload = fields as unknown as EnhancementPayload
+  return { system, payload, prompt: encodePayload(payload), match }
 }
 
 /** Verifies that placeholders ⟦1⟧..⟦N⟧ each appear exactly once and no unknown placeholder was invented. */
@@ -127,57 +164,10 @@ function cleanPlainPrompt(raw: string, originalDraft: string): string {
 }
 
 function isRefusal(text: string): boolean {
+  if (!text) return false
+  if (!text.includes('\n')) return REFUSAL_ONLY_RE.test(text)
   const firstLine = text.split('\n')[0]?.trim() ?? ''
-  if (!firstLine) return false
-  return text.length <= 400 && REFUSAL_RE.test(firstLine)
-}
-
-function extractJsonObject(stripped: string): Record<string, unknown> | null {
-  const unfenced = OUTER_FENCE_RE.exec(stripped)?.[1]?.trim() ?? stripped
-  const tryParse = (candidate: string): Record<string, unknown> | null => {
-    try {
-      const value = JSON.parse(candidate)
-      return value !== null && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : null
-    } catch {
-      return null
-    }
-  }
-  if (unfenced.startsWith('{')) {
-    const direct = tryParse(unfenced)
-    if (direct) return direct
-  }
-  const start = unfenced.indexOf('{')
-  const end = unfenced.lastIndexOf('}')
-  if (start >= 0 && end > start) {
-    const slice = unfenced.slice(start, end + 1)
-    if (/"status"\s*:/.test(slice)) return tryParse(slice)
-  }
-  return null
-}
-
-function parseQuestions(raw: unknown): Question[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null
-  const out: Question[] = []
-  for (const item of raw.slice(0, 3)) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-    const rec = item as Record<string, unknown>
-    const question = typeof rec.question === 'string' ? rec.question.trim() : ''
-    if (!question || !Array.isArray(rec.options)) continue
-    const seen = new Set<string>()
-    const options: string[] = []
-    for (const opt of rec.options) {
-      if (typeof opt !== 'string') continue
-      const clean = opt.trim()
-      if (!clean || seen.has(clean)) continue
-      seen.add(clean)
-      options.push(clean)
-      if (options.length >= 4) break
-    }
-    if (options.length >= 2) out.push({ question, options })
-  }
-  return out.length > 0 ? out : null
+  return text.length <= 400 && Boolean(firstLine) && REFUSAL_ONLY_RE.test(firstLine)
 }
 
 export function isTruncatedFinishReason(reason: string): boolean {
@@ -189,7 +179,6 @@ export function parseEnhancementResponse(options: {
   finishReason?: string
   originalDraft: string
   placeholders: number
-  mayAsk: boolean
   model: ModelRef
   tokens: number | null
   usedFallback: boolean
@@ -207,48 +196,19 @@ export function parseEnhancementResponse(options: {
     return { status: 'error', code: 'empty', message: t('模型返回了空内容，请重试或换一个模型。', 'The model returned nothing. Try again or pick another model.') }
   }
 
-  const parsed = extractJsonObject(stripped)
-  if (parsed && (parsed.status === 'ok' || parsed.status === 'ask')) {
-    if (parsed.status === 'ask') {
-      if (!options.mayAsk) {
-        return { status: 'error', code: 'empty', message: t('模型没有按要求直接改写，请重试。', 'The model asked again instead of rewriting. Try again.') }
-      }
-      const questions = parseQuestions(parsed.questions)
-      if (!questions) {
-        return { status: 'error', code: 'empty', message: t('模型返回了无效的追问格式，请重试。', 'The model’s questions could not be read. Try again.') }
-      }
-      return { status: 'ask', questions }
-    }
-    const prompt = typeof parsed.prompt === 'string' ? cleanPlainPrompt(parsed.prompt, options.originalDraft) : ''
-    if (!prompt) {
-      return { status: 'error', code: 'empty', message: t('模型返回了空提示词，请重试。', 'The model returned an empty prompt. Try again.') }
-    }
-    if (isRefusal(prompt)) {
-      return { status: 'error', code: 'refused', message: t('模型拒绝了这次改写，请换一个说法或模型。', 'The model refused this rewrite. Rephrase the draft or pick another model.') }
-    }
-    if (!validatePlaceholders(prompt, options.placeholders)) {
-      return { status: 'error', code: 'placeholders', message: t('改写结果丢失或重复了图片/引用占位符，原草稿未改动。', 'The rewrite lost or repeated an image or reference. Your draft is unchanged.') }
-    }
-    return { status: 'ok', prompt, model: options.model, tokens: options.tokens, usedFallback: options.usedFallback }
+  const prompt = cleanPlainPrompt(stripped, options.originalDraft)
+  if (!prompt) {
+    return { status: 'error', code: 'empty', message: t('模型返回了空内容，请重试或换一个模型。', 'The model returned nothing. Try again or pick another model.') }
   }
-
-  // Fallback for models that answered with plain text instead of JSON.
-  const trimmedPlain = cleanPlainPrompt(stripped, options.originalDraft)
-  if (!trimmedPlain) {
-    return { status: 'error', code: 'empty', message: t('模型返回了空内容，请重试。', 'The model returned nothing. Try again.') }
-  }
-  if (isRefusal(trimmedPlain)) {
+  if (isRefusal(prompt)) {
     return { status: 'error', code: 'refused', message: t('模型拒绝了这次改写，请换一个说法或模型。', 'The model refused this rewrite. Rephrase the draft or pick another model.') }
   }
-  if (trimmedPlain.startsWith('{') && /"status"\s*:/.test(trimmedPlain)) {
-    return { status: 'error', code: 'truncated', message: t('模型回复格式不完整（可能被截断），请重试。', 'The answer looks incomplete, probably cut off. Try again.') }
-  }
-  if (!validatePlaceholders(trimmedPlain, options.placeholders)) {
+  if (!validatePlaceholders(prompt, options.placeholders)) {
     return { status: 'error', code: 'placeholders', message: t('改写结果丢失或重复了图片/引用占位符，原草稿未改动。', 'The rewrite lost or repeated an image or reference. Your draft is unchanged.') }
   }
   return {
     status: 'ok',
-    prompt: trimmedPlain,
+    prompt,
     model: options.model,
     tokens: options.tokens,
     usedFallback: options.usedFallback
@@ -257,7 +217,7 @@ export function parseEnhancementResponse(options: {
 
 export type CallModelFn = (
   ref: ModelRef,
-  input: { system: string; prompt: string; effort: Settings['effort']; signal?: AbortSignal }
+  input: { system: string; prompt: string; effort: Settings['effort']; temperature?: number; signal?: AbortSignal }
 ) => Promise<CompletionOutput>
 
 export async function enhanceDraft(options: {
@@ -265,6 +225,7 @@ export async function enhanceDraft(options: {
   settings: Settings
   workspacePath: string
   extraSecrets?: readonly string[]
+  fallbackLanguage?: string
   callModel: CallModelFn
   signal?: AbortSignal
 }): Promise<EnhanceResult> {
@@ -286,31 +247,28 @@ export async function enhanceDraft(options: {
     return { status: 'error', code: 'no-model', message: t('还没有选择模型，请先在设置面板中配置。', 'No model is selected. Pick one in the settings panel.') }
   }
 
-  let projectContext = ''
-  // Tidying the wording needs no project facts.
-  if (req.level !== 'light' && (settings.projectContext || settings.globalRules)) {
-    const bundle = await collectProjectContext({
+  let contextBundle: ProjectContextBundle | null = null
+  if (settings.projectContext || settings.globalRules) {
+    contextBundle = await collectProjectContext({
       workspacePath: options.workspacePath,
       includeProject: settings.projectContext,
       includeGlobalRules: settings.globalRules,
       extraSecrets: options.extraSecrets,
       signal: options.signal
     })
-    projectContext = formatProjectContext(bundle, options.extraSecrets)
   }
 
   if (options.signal?.aborted) {
     return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }
   }
 
-  const mayAsk = computeMayAsk(settings, req)
-  const payload = buildEnhancementPayload({
+  const { system, prompt, match } = buildEnhancementMessages({
     req,
     settings,
-    projectContext,
-    extraSecrets: options.extraSecrets
+    contextBundle,
+    extraSecrets: options.extraSecrets,
+    fallbackLanguage: options.fallbackLanguage
   })
-  const prompt = encodePayload(payload)
 
   const candidates: Array<{ ref: ModelRef; usedFallback: boolean }> = [{ ref: settings.primary, usedFallback: false }]
   if (
@@ -328,9 +286,10 @@ export async function enhanceDraft(options: {
     const hasNext = i + 1 < candidates.length
     try {
       const output = await options.callModel(ref, {
-        system: systemPrompt(req.level) + reminder,
+        system: system + reminder,
         prompt,
         effort: settings.effort,
+        temperature: ENHANCE_TEMPERATURE,
         signal: options.signal
       })
       if (options.signal?.aborted) {
@@ -341,14 +300,13 @@ export async function enhanceDraft(options: {
         finishReason: output.finishReason,
         originalDraft: req.draft,
         placeholders: req.placeholders,
-        mayAsk,
         model: ref,
         tokens: output.tokens,
         usedFallback
       })
       if (parsed.status === 'error' && parsed.code === 'placeholders' && !reminder) {
-        const markers = Array.from({ length: req.placeholders }, (_, n) => `⟦${n + 1}⟧`).join('、')
-        reminder = `\n\n【上一次的错误】改写结果里的标记不对。${markers ? `${markers} 必须各出现且只出现一次` : '不要使用 ⟦ ⟧ 标记'}，不要多也不要少。`
+        const markers = Array.from({ length: req.placeholders }, (_, n) => `⟦${n + 1}⟧`).join(', ')
+        reminder = `\n\n[Previous attempt error] Placeholder tokens were missing or duplicated. Every placeholder (${markers}) must appear verbatim and exactly once.`
         i--
         continue
       }
@@ -356,7 +314,7 @@ export async function enhanceDraft(options: {
         lastError = parsed
         continue
       }
-      return parsed
+      return parsed.status === 'ok' ? { ...parsed, match } : parsed
     } catch (err) {
       if (options.signal?.aborted) {
         return { status: 'error', code: 'cancelled', message: t('已取消增强。', 'Cancelled.') }

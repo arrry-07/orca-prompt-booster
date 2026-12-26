@@ -2,59 +2,20 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A prompt enhancer built for [Orca](https://github.com/stablyai/orca). It adds a button beside Send in the chat box: press it, pick a level, and your draft is rewritten in place. Press again to undo. **It never sends anything for you.**
+A prompt enhancer built for [Orca](https://github.com/stablyai/orca), aligned with `agy-powertools`'s single-step prompt enhancement. It adds a button beside Send in the chat box: click it (or press `Alt+Shift+E`) to tidy and clarify your draft in place, and click again to undo. **It never sends anything for you.**
 
-![The three rewrite levels above a chat draft](assets/cover.png)
+![Prompt Booster button beside Send in Orca's chat box](assets/cover.png)
 
-The interface follows Orca's language: Chinese when Orca is in Chinese, English otherwise. Questions and rewrites come back in the language of your draft. This is a community plugin, not affiliated with Stably.
+The interface follows Orca's language: Chinese when Orca is in Chinese, English otherwise. Rewrites come back in the language of your draft. This is a community plugin, not affiliated with Stably.
 
-## Three levels
+## Behavior
 
-Each press opens three cards above the chat box. Click one, press `1` `2` `3`, or use the arrow keys and Enter. `Esc` cancels.
-
-| Level | What it does | Does it add anything? |
-| --- | --- | --- |
-| Light | Tidies wording, fixes typos, settles changes of mind | No |
-| Medium | Makes the task, the place and the limits clear | One to three key points, only when the draft is vague |
-| Detailed | Writes a structured request, with acceptance criteria when useful | Edge cases and checks; open decisions are listed to confirm first |
-
-A short draft that is already clear stays short at every level. To always use one level, tick “Always use this, don’t ask”.
-
-### Before and after
-
-Real output from `gpt-6.3-astra`; other models will word things differently.
-
-**Short and clear:** `fix the typo in the readme title`
-
-| Level | Result |
-| --- | --- |
-| Light | Fix the typo in the README title. |
-| Medium | Fix the typo in the README title. |
-| Detailed | Correct the typo in the README title. Limit the change to the misspelled text in the title. |
-
-**Short and vague:** `exports are super slow, make it faster`
-
-| Level | Result |
-| --- | --- |
-| Light | Exports are very slow. Make them faster. |
-| Medium | Find the bottlenecks slowing down exports and optimize them to reduce export time. |
-| Detailed | Investigate why exports are slow and optimize the export process.<br><br>- Trace the existing export flow and identify where most of the time is spent.<br>- Prioritize changes that address the actual performance bottlenecks.<br>- Reduce the end-to-end time from initiating an export to having the exported file ready.<br>- Preserve the existing export format, content, and correctness.<br><br>Verify the improvement by comparing export times before and after the changes using the same data and export settings. |
-
-**A change of mind:** `Add dark mode to the settings page, no wait, just follow the system theme`
-
-| Level | Result |
-| --- | --- |
-| Light | Make the settings page follow the system theme. |
-| Medium | Make the settings page automatically follow the system’s light or dark theme without adding a manual toggle. |
-
-The [Chinese README](README.zh-CN.md) has a longer spoken example.
-
-## What else it does
-
-- **Asks before it writes.** When something only you know would change the result, a popup offers choices. At most three questions, and you can type your own answer or skip. The light level never asks.
-- **Understands references.** “The second option you just gave” is replaced with what the chat actually said.
-- **Loses nothing.** Images and file references in the draft are kept as they are. If the model drops one, nothing is written.
+- **No tiers, no follow-up popups.** One click rewrites the draft directly into a clearer, directly sendable prompt without adding unmentioned technical solutions, steps, or scope.
+- **Proportional polish.** Clear, short drafts stay concise; complex or messy drafts get structured clarification.
+- **Preserves exact details.** Identifiers, file paths, symbol names, commands, error strings, URLs, slash commands, numbers, limits, images, and file references are kept intact. If a placeholder marker is lost or duplicated, nothing is written.
 - **Leaves your typing alone.** If you edit the draft meanwhile, the result waits until you take it. Switching chats never puts it in the wrong one.
+- **Model-aware prompt adaptation.** Automatically detects the active concrete target model in Orca's composer (or explicit mentions inside your draft) and applies tailored rewrite rules from 9 built-in concrete profiles (`DeepSeek-V4.1-Flash`, `GPT-6.3 Astra`, `GPT-6.2 Sol`, `Kimi-K3.2-Flash`, `Kimi-K3.1-Pro`, `MiniMax-M4`, `Gemini 4 Neon`, `Gemini Helium`, `Gemini 4 Carbon`) synced with [model-prompt-profiles](https://github.com/arrry-07/model-prompt-profiles). Strict matching prevents cross-generation misrouting (e.g., `GPT-5` never falls into `GPT-6.2 Sol`), and external `profiles.json` files hot-reload automatically.
+- **Dedicated Profiles settings tab.** Configure target-model matching (`auto` / `off` / forced profile), unmatched fallback (`generic` or concrete profile), rewrite intensity (`light` / `balanced` / `structured`), output detail (`concise` / `balanced` / `detailed`), format preservation, model guardrail toggle, and custom `profiles.json` path—plus live visibility of the last detected model match.
 - **Your choice of model.** Local Claude Code, Codex or Antigravity (`agy`); the [Magpie](https://github.com/yetone/magpie) gateway; or any OpenAI-compatible, Anthropic or Gemini endpoint you add. A fallback model is optional.
 - Light and dark themes, narrow windows, side-by-side chats, and a shortcut (`Alt+Shift+E` by default).
 
@@ -110,9 +71,9 @@ The default is `haiku` through your local Claude Code, which works if you are si
 ## Privacy
 
 - No analytics and no server of its own. Text goes only to the model source you pick.
-- Always sent: the draft, your answers to its questions, and the extra instructions you saved in the panel.
-- Recent chat turns are sent when the draft refers to them or is long. You can turn this off or make it always on.
-- Medium and detailed also send project facts: rule files such as `AGENTS.md` and `CLAUDE.md`, names of top-level files and folders, the tech stack and scripts, the Git branch, names of changed files, and your operating system. One switch turns all of them off.
+- Always sent: the draft and the custom rewrite instructions you saved in the panel.
+- Project facts (on by default): rule files such as `AGENTS.md` and `CLAUDE.md`, names of top-level files and folders, the tech stack and scripts, the Git branch, names of changed files, and your operating system. One switch turns all of them off.
+- Recent chat turns are off by default; turn them on under project context to send up to the configured turn and character limits (16,000 characters by default).
 - Global rules from your home folder, such as `~/.claude/CLAUDE.md`, are a separate switch and off by default.
 - If you set a fallback model, it receives the same text when the main one fails.
 - Common key and token formats are masked before sending, and `.env` is never read. Masking works by pattern and can miss things.
