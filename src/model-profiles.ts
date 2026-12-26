@@ -64,25 +64,25 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:deepseek[-_\\s]*v?4[._-]1[-_\\s]*flash(?:[-_\\s]*(?:1214|1017|sg))?|deepseek[-_\\s]*flash|deepseek(?![-_\\s]*(?:r\\d|v[123](?:\\.\\d)?|v4(?![._-]1[-_\\s]*flash)|coder|chat|reasoner|math)))\\s*(?:提示词|prompt|专用|优化|改写)',
       '\\bfor\\s+(?:deepseek[-_\\s]*v?4[._-]1[-_\\s]*flash(?:[-_\\s]*(?:1214|1017|sg))?|deepseek[-_\\s]*flash|deepseek(?![-_\\s]*(?:r\\d|v[123](?:\\.\\d)?|v4(?![._-]1[-_\\s]*flash)|coder|chat|reasoner|math)))(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[DeepSeek-V4.1-Flash Guardrail] Do not overthink, hesitate, wait idly, or spin in loops. Set clear targets and complete them sequentially. Inspect your work, fix anything that looks wrong, and measure against the rest of the project once complete. Invoke tools as soon as context is sufficient; never repeat a failing edit verbatim—use targeted local replacements instead of full-file rewrites.',
-    runtime_guardrail_zh: '[DeepSeek-V4.1-Flash 行为护栏] 不要过度思考，不要哼哼唧唧、犹豫不决、干等、想太多，也不要反复打转。设定明确的目标，并按顺序逐一完成。检查工作成果，如果看起来不对，就修正它，然后等项目的其余部分完成后，再据此衡量。信息够用就立刻调用工具执行；同一报错不原样重复，改用精准局部修改而非重写全文件。',
+    runtime_guardrail: '[DeepSeek-V4.1-Flash Guardrail] Execute immediately when the goal is clear or the edit is small without mentally simulating the whole project. On multi-step work, plan only the current step, write one module at a time, and run tests so real feedback replaces speculation. Stop deliberating and switch to minimal read/test probing or implementation once weighing the same options, guessing unstated spec details, or going 2 rounds without new evidence. Batch read-only lookups, make targeted local edits, and change hypothesis or path before retrying any failed tool/test (pivot or report blockers after 2 same-class failures).',
+    runtime_guardrail_zh: '[DeepSeek-V4.1-Flash 行为护栏] 目标明确或小改直接执行，不在脑内预演全项目；多步任务只规划当前一步，写完单模块即落盘测验，用真实反馈代替推演；出现反复权衡、猜测未写规格或连续2轮无新证据时，立刻停想转最小取证或落地；批量只读、精准局部改，工具/测试失败须先改假设或路径再试，不原样重试，同类2败即换策或报阻塞。',
     style_rules: [
-      'Target model: DeepSeek-V4.1-Flash (1214/1017, 552B MoE CED, 1M context with Global KV cache). Keep goals direct, place static background before the concrete task to maximize prefix caching, and strip verbose personas or CoT coaxing phrases (\'think deeply step by step\', \'carefully weigh every possibility\').',
-      'Prefer a clean Zero-Shot structure: one-sentence goal + exact file scope + clear sequential steps (when restructuring is allowed or the draft is multi-step) + explicit verification criteria; do not invent unnecessary few-shot examples or conflicting formatting templates.',
+      'Target model: DeepSeek-V4.1-Flash (552B MoE CED, 1M context with automatic prefix caching, native Thinking in Tool-Use and parallel tool calls). Keep static background/rules first for cache hits, keep goals concise and Zero-Shot, and strip verbose personas or CoT coaxing phrases (\'think deeply step by step\').',
+      'Define crisp execution granularity rather than vague \'think less\' slogans: state one-sentence goal, exact file scope, single-step module/verification milestones, and explicit stop/verification criteria; avoid few-shot clutter.',
       'If the draft requests JSON output, keep the literal word \'json\' and an explicit field schema in the rewritten prompt.',
-      'For code edits, prefer minimal local replacements over full-file rewrites and replace vague \'optimize/refactor everything\' wording with bounded targets.'
+      'Specify targeted local edits over full-file rewrites and constrain tool usage to concrete verifiable checks rather than open-ended speculation.'
     ],
     style_rules_zh: [
-      '目标模型是 DeepSeek-V4.1-Flash（含 1214/1017 迭代，552B MoE CED + 1M 全局压缩 KV 缓存）：保持目标直给，静态背景前置以吃满前缀缓存，删除冗长人设客套和“请一步步深度思考/仔细推敲”等 CoT 催促语。',
-      '优先采用零样本（Zero-Shot）清晰结构：一句话最终目标 + 精确文件范围 + 顺序执行步骤（在允许重排或原草稿为多步任务时）+ 明确校验口径，不凭空编造多余 few-shot 示例或冲突格式框。',
+      '目标模型是 DeepSeek-V4.1-Flash（552B MoE CED、1M 自动前缀缓存、原生 Thinking in Tool-Use 与并行工具调用）：静态背景与规则前置以吃满缓存，保持零样本简洁直给，删除冗长人设与 CoT 催促语（“一步步深度思考/仔细权衡每一种可能”）。',
+      '用可执行粒度替代笼统的“少思考”口号：写清一句话目标、精确文件范围、单步落盘与测试验收节点；不堆砌多余 few-shot 示例或冲突格式框。',
       '若原草稿要求 JSON 输出，确保改写稿中显式包含 `json` 字样与明确字段模板。',
-      '涉及改代码时明确要求最小局部替换（避免反复重写整文件），将“全面优化/顺手重构”等开放口令收敛为有界目标。'
+      '代码修改要求精准局部替换（避免整文件重写），把开放式“全面检查/优化”收敛为有界检查项。'
     ],
     guardrail_rules: [
-      'For multi-step coding, debugging, refactoring, or analysis drafts (not one-line factual Q&A), naturally append this empirically effective anti-overthinking pacing directive in the draft\'s language: English — \'Do not overthink, hesitate, wait idly, or spin in loops. Set clear targets and complete them sequentially. Check your work, fix anything that looks wrong, and measure against the rest of the project once complete.\' / Chinese — \'不要过度思考，不要哼哼唧唧、犹豫不决、干等、想太多，也不要反复打转。设定明确的目标，并按顺序逐一完成。检查工作成果，如果看起来不对，就修正它，然后等项目的其余部分完成后，再据此衡量。\''
+      'For coding, debugging, refactoring, or multi-step tool tasks (not one-line factual Q&A), include concrete state-transition stop rules instead of emotional slogans: plan only the current step\'s interface and test, write and verify module-by-module rather than mentally simulating the whole project, stop deliberating and act/probe once repeating options or lacking new evidence for 2 turns, and change hypothesis/path on tool failure without repeating identical failing commands (pivot or report blocker after 2 same-class failures).'
     ],
     guardrail_rules_zh: [
-      '只要原草稿属于开发、排障、重构、分析或多步执行任务（非极简一句话事实问答），按草稿语言自然并入实测有效的执行节拍约束（中文用：“不要过度思考，不要哼哼唧唧、犹豫不决、干等、想太多，也不要反复打转。设定明确的目标，并按顺序逐一完成。检查工作成果，如果看起来不对，就修正它，然后等项目的其余部分完成后，再据此衡量。”；英文用对应简洁英文版）。'
+      '面向开发、排障、重构或多步工具任务（非一句话问答），并入可执行的思考与工具边界（不用情绪化口号）：只规划当前一步的接口与验证并逐模块落盘测试、不在脑内预演全项目；出现反复权衡、猜测未写规格或连续2轮无新证据即停想转入取证或落地；工具/测试失败须先改假设或路径再试，不原样重试，同类连败2次换策或报阻塞。'
     ]
   },
   {
@@ -99,23 +99,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:给|发给|面向)\\s*astra(?!\\s*(?:db|database|数据库|linux|theme|主题))\\s*(?:写|改|优化|润色|生成).{0,8}(?:提示词|prompt)',
       '\\bfor\\s+(?:gpt[-_\\s]*6[._-]3[-_\\s]*astra|6[._-]3[-_\\s]*astra)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[GPT-6.3 Astra Guardrail] Avoid speculative try/catch blocks, silent fallbacks, dead compatibility shims, and defensive branches for impossible internal states—errors must fail loudly with context. Read relevant source and nearby tests first, make minimal complete edits, verify final diff and real check outputs, and finish thoroughly before stopping.',
-    runtime_guardrail_zh: '[GPT-6.3 Astra 行为护栏] 禁止猜测性 try/catch、静默兜底、无用兼容层及针对不可能内部状态的多余防御，错误必须带上下文显式失败；先读相关源码与近邻测试，做最小完整改动并核对 diff 与真实校验输出，问题彻底解决前不中途敷衍停手。',
+    runtime_guardrail: '[GPT-6.3 Astra Guardrail] Outcome-first autonomous closure: read relevant source and nearby tests, complete minimal edits, verify checks and final diff. Errors must fail loudly with context—no speculative try/catch, silent fallbacks, or dead compatibility shims. Pause only for externally visible contract or irreversible ambiguities.',
+    runtime_guardrail_zh: '[GPT-6.3 Astra 行为护栏] 结果导向自主闭环：读相关源码与近邻测试后一次完成最小实现、验证与 diff 核对；错误带上下文显式失败，禁猜测性 try/catch、静默兜底与死兼容层；仅影响外部契约或不可逆变更时先确认。',
     style_rules: [
-      'Target model: GPT-6.3 Astra (complex engineering & persistent execution). When layout reorganization is allowed or the draft is complex, organize into the Codex 4-part skeleton in the draft\'s own language (Goal / Context / Constraints / Done When for English; 目标 / 入口与上下文 / 约束 / 完成标准 for Chinese—never mix bilingual headings). Never apply bloated legacy GPT-5 scaffolding or micromanage internal reasoning.',
-      'Follow the streamlining principle: GPT-6.3 Astra understands repository conventions strongly, so remove repetitive style lectures and conflicting MUST/NEVER rules while preserving plan-first or staged-closure phrasing for complex cross-module refactors.'
+      'Target model: GPT-6.3 Astra (complex engineering & persistent execution). Use OpenAI\'s Outcome-First 4-part Codex skeleton in the draft\'s own language (Goal / Context / Constraints / Done When) instead of step-by-step process micromanagement or legacy GPT-5 scaffolding.',
+      'Streamline negative constraints: strip repetitive style lectures and conflicting MUST/NEVER rules that trigger approval-pause loops; explicitly grant autonomy for routine reversible decisions.'
     ],
     style_rules_zh: [
-      '目标模型是 GPT-6.3 Astra（复杂工程与持久化执行）：在允许结构重排或原草稿较复杂时，按 OpenAI Codex 四段骨架组织（中文草稿用「目标 / 入口与上下文 / 约束 / 完成标准」，英文草稿用 Goal / Context / Constraints / Done When，不中英混拼标题）；绝不套用旧版 GPT-5 冗长脚手架，也不微操内部推理步骤。',
-      '遵循减负原则：去掉重复的编码格式说教和互相冲突的“必须/禁止”条款；复杂跨模块重构可保留先规划后落手与分阶段收口口径。'
+      '目标模型是 GPT-6.3 Astra（复杂工程与持久化执行）：遵循 OpenAI 结果导向原则，按 Codex 四段骨架组织（中文用「目标 / 入口与上下文 / 约束 / 完成标准」，英文用 Goal / Context / Constraints / Done When），绝不微操中间步骤或套用旧版 GPT-5 脚手架。',
+      '精简否定说教：删除重复风格说教与互相冲突的“必须/禁止”条款以防触发反问停顿（approval pause），明确授权常规可逆实现自主推进到验收。'
     ],
     guardrail_rules: [
-      'For code implementation, refactoring, or debugging drafts, include a concise anti-over-defensive guardrail (no speculative try/catch, silent fallbacks, dead compatibility shims, or impossible-state branches; errors fail loudly with context) and thorough verification closure (run existing relevant checks and inspect the final diff).',
-      'If the draft involves undecided choices that affect externally visible behavior, add one short line: confirm externally visible behavioral ambiguities before editing.'
+      'For code implementation, refactoring, or debugging drafts, include outcome-first autonomous closure (read source & nearby tests -> minimal complete edit -> run verification & check diff), fail-loud error handling (no speculative try/catch, silent fallbacks, or dead shims), and pause only on externally visible contract or irreversible ambiguities.'
     ],
     guardrail_rules_zh: [
-      '涉及代码实现、重构或排障时，自然补上反过度防御约束（禁止猜测性 try/catch、静默兜底、无用兼容层与不可能状态分支，错误带上下文显式失败）及彻底验证收口（跑相关检查并核对最终 diff）。',
-      '若原草稿存在会影响对外可见行为的未决决策，补一句“遇影响外部行为的未决点先确认再改”。'
+      '涉及代码实现、重构或排障时，融入结果导向自主闭环（读源码与近邻测试 → 最小完整改动 → 跑校验核 diff）、显式失败约束（禁猜测性 try/catch、静默兜底与死兼容层），仅在影响外部可见契约或不可逆变更时停下确认。'
     ]
   },
   {
@@ -132,21 +130,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:给|发给|面向)\\s*sol(?!\\s*(?:wallet|token|coin|chain|contract|钱包|代币|合约|链))\\s*(?:写|改|优化|润色|生成).{0,8}(?:提示词|prompt)',
       '\\bfor\\s+(?:gpt[-_\\s]*6[._-]2[-_\\s]*sol|6[._-]2[-_\\s]*sol)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[GPT-6.2 Sol Guardrail] Stay focused on the minimal complete edit. No speculative try/catch, silent error swallowing, or redundant defensive branches—errors must fail loudly with context. Read real entry files and nearby tests first, run relevant checks, and briefly report changes, results, and untested scope.',
-    runtime_guardrail_zh: '[GPT-6.2 Sol 行为护栏] 聚焦当前最小完整改动，禁止猜测性 try/catch、静默吞错与多余防御分支，错误显式带上下文；先读真实入口与近邻测试再改，跑完对应检查后简明报改动、结果与未测项。',
+    runtime_guardrail: '[GPT-6.2 Sol Guardrail] Make the minimal complete edit for the single stated target. Errors must fail loudly with context—no speculative try/catch or silent fallback. Execute and verify routine details directly without approval pauses.',
+    runtime_guardrail_zh: '[GPT-6.2 Sol 行为护栏] 单一目标做最小改动；错误带上下文显式失败，禁猜测性 try/catch 或静默兜底；常规细节直行验证，不无故追问。',
     style_rules: [
-      'Target model: GPT-6.2 Sol (fast focused edits). Keep prompts compact and tightly scoped around the 4 Codex points (goal, exact file/module entry, constraints, acceptance criteria) with headings matching the draft\'s own language (never mix English labels into Chinese drafts, and never apply legacy GPT-5 boilerplate).',
-      'Avoid bloating single-module tasks with wide exploratory background or cross-service refactoring scope.'
+      'Target model: GPT-6.2 Sol (low-latency focused edits & fast text/code tasks). Keep prompts ultra-compact and outcome-focused: single goal, exact file/input, hard constraint, and minimal check—avoid heavy workflow boilerplate that inflates latency.',
+      'Strip step-by-step procedural lectures and broad repo background; do not mix cross-service refactors into a Sol task.'
     ],
     style_rules_zh: [
-      '目标模型是 GPT-6.2 Sol（高效单模块修改）：保持短平快、范围收敛，围绕四个要点（目标、文件入口与现状、约束、验收标准；标题跟随草稿语言，中文草稿用中文标题，绝不套用 GPT-5 规范）清晰表达。',
-      '直接点清具体待改文件/模块入口与单一明确目标，不把跨服务大重构或开放探索混入单条指令。'
+      '目标模型是 GPT-6.2 Sol（低延迟轻量改动与快处理）：保持极简结果导向（单一目标 + 精确入口 + 硬约束 + 最小验收），去掉会显著拖慢推理的冗长流程说教。',
+      '不塞入跨模块探索背景或重型工程脚手架，避免把多服务重构混入单条指令。'
     ],
     guardrail_rules: [
-      'For code edit drafts, add a brief anti-over-defensive guardrail (no speculative try/catch, silent swallowing, or dead shims; fail loudly with context) and ask to report changes and any untested checks after finishing.'
+      'Keep Sol\'s guardrail short to avoid latency inflation: minimal complete edit for the stated target, fail loudly with context (no speculative try/catch or silent fallback), and execute routine details directly without approval-pause loops.'
     ],
     guardrail_rules_zh: [
-      '涉及代码改动时，简短附上反过度防御约束（禁猜测性 try/catch、静默吞错、死兼容层，错误带上下文显式失败），限定只做最小完整改动并在完成后回报改动与未测项。'
+      '保持 Sol 护栏极简防耗时膨胀：只做单一目标最小改动、错误带上下文显式失败（禁猜测性 try/catch 与静默兜底）、常规细节直接落地验证不无故反问。'
     ]
   },
   {
@@ -161,21 +159,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:kimi[-_\\s]*k?3[._-]2[-_\\s]*flash|k3[._-]2[-_\\s]*flash)\\s*(?:提示词|prompt|专用|优化|改写)',
       '\\bfor\\s+(?:kimi[-_\\s]*k?3[._-]2[-_\\s]*flash|k3[._-]2[-_\\s]*flash)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[Kimi-K3.2-Flash Guardrail] Output strictly in the requested length and schema with zero preamble or extra explanation. Preserve all original paths, numbers, fields, and negative constraints verbatim without guessing missing values. When fixing tests, edit implementation code only—never modify, skip, or delete existing tests.',
-    runtime_guardrail_zh: '[Kimi-K3.2-Flash 行为护栏] 严格按指定长度与格式直接输出结果，禁止多余解释或客套铺垫；完整保留原文路径、数字、字段与否定条件，不编造未知项；涉及测试时只修复实现代码，严禁修改、跳过或删除已有测试。',
+    runtime_guardrail: '[Kimi-K3.2-Flash Guardrail] Preserve all original paths, numbers, proper nouns, and negative/exclusion clauses verbatim; mark missing fields as unknown. Output the requested schema directly without preamble while never dropping source constraints. Fix implementation code only—never modify, skip, or delete existing tests.',
+    runtime_guardrail_zh: '[Kimi-K3.2-Flash 行为护栏] 完整保留原文路径、数字、专有名词及“不含/除外/不得”等否定条件，缺项标未知；直出指定格式去客套但不删约束；测试只修实现，严禁修改、跳过或删除已有测试。',
     style_rules: [
-      'Target model: Kimi-K3.2-Flash (high-frequency low-latency execution). Official guidance notes it tends to over-explain under open prompts, so explicitly lock output length, exact format (JSON / Markdown / compact table), and \'output only the requested content with no preamble or filler\'.',
-      'Narrow the task into crisp, independently verifiable sub-items or field lists, explicitly calling out required fields, paths, proper nouns, and negative constraints.'
+      'Target model: Kimi-K3.2-Flash (high-volume low-latency executor & parallel subagent). Lock exact output schema and strip conversational preamble/filler, while prioritizing verbatim fidelity over brevity so negative/exclusion clauses (\'excludes\', \'not allowed\', \'except\') are never dropped.',
+      'Keep tasks narrow, modular, and independently verifiable with explicit field lists or target file scope; supply one concrete schema example when strict JSON layout is required.'
     ],
     style_rules_zh: [
-      '目标模型是 Kimi-K3.2-Flash（高频低延迟执行型）：官方明确指出其在开放提示下倾向过度解释和输出客套废话，因此须显式锁死输出长度、目标格式（JSON / Markdown / 简表）及“只输出目标内容，不要开场白和多余解释”。',
-      '将任务收窄为清晰、可独立核对的子项或字段清单，显式标出必须保留的字段、路径、专有名词和否定条件。'
+      '目标模型是 Kimi-K3.2-Flash（高频低延迟执行器与并行子代理）：显式锁死输出 Schema 并去掉开场白和客套解释，但把“原文保真”置于“压缩长度”之前，防止为省字数误删“不含/除外/不得”等否定与排除条件。',
+      '将任务收敛为窄边界、可独立核对的子任务或字段清单；要求严格 JSON 时给出明确字段模板或 1 个精简结构示例。'
     ],
     guardrail_rules: [
-      'If the draft involves bug fixes, coding, or passing tests, explicitly include: \'Fix implementation code only to pass tests; never modify, skip, or delete existing tests.\' (Chinese: \'只修复实现代码以通过测试，严禁修改、跳过或删除已有测试。\')'
+      'Prioritize fidelity to original paths, numbers, proper nouns, and all negative/exclusion clauses (mark missing info as unknown rather than guessing); omit preamble without dropping source constraints; for coding/test tasks include: \'Fix implementation code only; never modify, skip, or delete existing tests.\''
     ],
     guardrail_rules_zh: [
-      '若涉及修 Bug、写代码或跑测试，显式加入防走捷径约束：“只修复实现代码以通过测试，严禁修改、跳过或删除已有测试”。'
+      '优先要求完整保留原文路径、数字、专有名词及全部否定/排除条款（缺项标未知不编造），仅删废话不删业务约束；涉及编码或测试时明确“只修复实现代码，严禁修改、跳过或删除已有测试”。'
     ]
   },
   {
@@ -190,21 +188,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:kimi[-_\\s]*k?3[._-]1[-_\\s]*pro|k3[._-]1[-_\\s]*pro|kimi[-_\\s]*pro)\\s*(?:提示词|prompt|专用|优化|改写)',
       '\\bfor\\s+(?:kimi[-_\\s]*k?3[._-]1[-_\\s]*pro|k3[._-]1[-_\\s]*pro|kimi[-_\\s]*pro)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[Kimi-K3.1-Pro Guardrail] Advance through numbered stages aligned with the global objective without unrequested assumptions or out-of-scope edits. Fix implementation code only—never modify, skip, or delete existing tests. Keep prefix and context stable.',
-    runtime_guardrail_zh: '[Kimi-K3.1-Pro 行为护栏] 按编号阶段推进并始终对齐总目标，不自行扩权或做未要求假设；涉及测试时只能修复实现代码，严禁修改、跳过或删除已有测试；保持前缀与上下文一致。',
+    runtime_guardrail: '[Kimi-K3.1-Pro Guardrail] Lock onto the global goal, hard constraints, and key unknowns first; deliver dependency-ordered stages while budgeting reasoning so final output is never truncated. List unstated facts as unknowns without expanding scope. Fix implementation code only—never modify, skip, or delete existing tests.',
+    runtime_guardrail_zh: '[Kimi-K3.1-Pro 行为护栏] 先锁总目标、硬约束与未知项，按依赖分阶段产出并控思考篇幅保输出不截断；未给信息单列未知不扩权；测试只修实现，严禁修改、跳过或删除已有测试。',
     style_rules: [
-      'Target model: Kimi-K3.1-Pro (3T flagship planner with always-on Preserved Thinking). No need to micromanage word count, but state a clear global goal, verifiable stage deliverables, and explicit scope boundaries; avoid bloating prompt restatements since reasoning shares the output token budget.',
-      'For complex multi-stage tasks (when layout reorganization is allowed or the draft is unstructured), break work into numbered stages with dependencies and final acceptance criteria to avoid one-shot monolith drift.'
+      'Target model: Kimi-K3.1-Pro (3T flagship orchestrator & deep planner with always-on Preserved Thinking sharing the output token budget). Place static context at the top for prefix caching, state the global objective, hard constraints, and stage deliverables cleanly, and reiterate critical output/safety constraints at the end for long contexts.',
+      'Decompose complex work into dependency-ordered numbered stages with explicit unknowns/stop conditions; avoid bloating prompt restatements that crowd the shared reasoning+output budget.'
     ],
     style_rules_zh: [
-      '目标模型是 Kimi-K3.1-Pro（3T 级旗舰规划模型，Preserved Thinking 常开）：无需微操字数，但须写清总目标、各阶段可核对产出与硬边界；避免冗余复述以给思考与最终输出留足共享 token 预算。',
-      '复杂多阶段任务在允许重排或草稿凌乱时按编号拆清阶段顺序、依赖与最终验收口径，避免巨型单段导致长链路中途跑偏。'
+      '目标模型是 Kimi-K3.1-Pro（3T 级旗舰编排与深度规划模型，Preserved Thinking 与最终输出共享 token 预算）：稳定上下文前置吃缓存，写清总目标、硬边界与阶段产出，超长上下文时在末尾重申关键输出与安全红线防注意力漂移。',
+      '复杂多阶段任务拆为按依赖排序的编号阶段并要求单列未知项与停止条件；删掉冗余复述，给共享的思考+输出预算留足空间。'
     ],
     guardrail_rules: [
-      'Include an explicit scope-discipline boundary (\'advance strictly by stage without unrequested assumptions or out-of-scope edits\'), and for coding/test drafts include: \'Fix implementation code only to pass tests; never modify, skip, or delete existing tests.\''
+      'Anchor on global goal, hard constraints, and explicit unknowns before detailing stages, budget reasoning so final output is never truncated, never silently assume unstated production facts or expand scope, and for coding/test tasks include: \'Fix implementation code only; never modify, skip, or delete existing tests.\''
     ],
     guardrail_rules_zh: [
-      '补上阶段守界要求（“严格按阶段推进，不自行假设或擅自改动范围外代码”）；涉及修 Bug、重构或跑测试时显式加入：“只修复实现代码以通过测试，严禁修改、跳过或删除已有测试”。'
+      '要求先锁定总目标、硬约束与关键未知项并控制思考篇幅防输出截断，未给细节显式列为未知/假设而不自行拍板扩权；涉及编码/测试必加“只修复实现代码，严禁修改、跳过或删除已有测试”。'
     ]
   },
   {
@@ -219,21 +217,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       'minimax[-_\\s]*m4\\s*(?:提示词|prompt|专用|优化|改写)',
       '\\bfor\\s+minimax[-_\\s]*m4(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[MiniMax-M4 Guardrail] Answer every numbered item explicitly without skipping secondary questions. Produce a concise plan before targeted edits or evidence-backed findings and regression checks. Verify cross-file callers explicitly and read only relevant slices instead of unbounded repository scans.',
-    runtime_guardrail_zh: '[MiniMax-M4 行为护栏] 多项问题逐条编号回应，不漏次要项；先出简短计划再给精准改动/结论与回归验证；显式核对跨文件调用方与上下游联动，按需精准读盘不做无边界全仓扫读。',
+    runtime_guardrail: '[MiniMax-M4 Guardrail] Keep planning inside internal interleaved thinking—do not open visible output with a long plan; answer every numbered item directly without skipping secondary points. Verify direct upstream/downstream callers and state consistency first. Refine hypotheses from tool outputs and read targeted slices only.',
+    runtime_guardrail_zh: '[MiniMax-M4 行为护栏] 规划留内部交错思考，正文不先写长计划，直接编号逐条给结论/改动防漏项；先核上下游调用方与状态一致；按工具反馈修正，仅精准读切片防扫仓。',
     style_rules: [
-      'Target model: MiniMax-M4 (2.74T/66B MoE, 1M context, Always-On Interleaved Thinking, prose-rich by default). When a draft contains multiple questions or check items, separate them onto numbered lines so secondary items are not skipped, and declare the expected output shape (diff / table / JSON / numbered list).',
-      'Replace vague verbs (\'take a look\', \'check this\') with concrete verifiable actions; when layout reorganization is allowed on multi-file refactors or audits, separate background from instructions with `---` and explicitly name related upstream/downstream files or callers.'
+      'Target model: MiniMax-M4 (2.74T/66B MoE, 1M context, Always-On Interleaved Thinking that cannot be disabled, prose-rich by default). Keep planning inside internal thinking rather than forcing a long visible plan preamble that starves output budget; put static context before `---` and instructions after.',
+      'Split multiple questions or audit dimensions onto separate numbered lines so secondary items are never skipped, declare the exact output shape (numbered findings / diff / table / JSON), and explicitly name upstream/downstream callers to prevent cross-file ripple blindness.'
     ],
     style_rules_zh: [
-      '目标模型是 MiniMax-M4（2.74T/66B MoE、常开交错思考、默认偏散文）：若原草稿含多个问题或多项核查点，拆成独立换行与编号清单防止漏答次要项，并显式声明所需输出形态（diff / 表格 / JSON / 编号清单）。',
-      '将“看看代码/帮我检查一下”等模糊动词替换为具体可验证动作；在允许重排的跨文件重构或审查任务中，用 `---` 分隔背景与指令，并显式点名需核对的上下游文件或调用方。'
+      '目标模型是 MiniMax-M4（2.74T/66B MoE、1M 上下文、常开不可关的交错思考、默认偏散文）：让规划留在内部交错思考中，不要强迫正文先吐出长篇“审查计划”挤占输出预算；稳定背景与指令之间用 `---` 分隔。',
+      '多项问题或核查维度必须独立换行编号以防漏答次要项，明确声明输出形态（编号结论 / diff / 表格 / JSON），并显式点名需核对的上下游调用方防跨文件盲区。'
     ],
     guardrail_rules: [
-      'For complex analysis or cross-file edit drafts, favor a two-step cadence (brief structured plan -> targeted diff or evidence-backed findings + regression check) and keep file reads targeted to relevant slices rather than unbounded full-repo scans.'
+      'Direct MiniMax-M4 to keep planning inside interleaved thinking and output numbered, evidence-backed findings/edits directly without prose padding, check direct upstream/downstream callers and state consistency, iterate hypotheses from real tool outputs, and read only targeted slices to avoid quota burn.'
     ],
     guardrail_rules_zh: [
-      '复杂分析或跨文件改动草稿可鼓励采用两步法（简短结构计划 → 精准改动或带证据结论 + 回归检查），并要求按需精准读盘、不做无边界全仓扫读。'
+      '引导 MiniMax-M4 将规划留在内部交错思考、正文直出编号结论/改动与验证点（不铺散文、不漏次要项），改动或审查前核对上下游调用方与状态一致性，按工具输出迭代修正并仅精准读切片防额度耗尽。'
     ]
   },
   {
@@ -251,23 +249,23 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:给|发给|面向)\\s*neon(?!\\s*(?:db|postgres|postgresql|database|serverless|数据库|灯))\\s*(?:写|改|优化|润色|生成).{0,8}(?:提示词|prompt)',
       '\\bfor\\s+(?:gemini[-_\\s]*4(?:\\.0)?[-_\\s]*neon|gemini[-_\\s]*neon|4(?:\\.0)?[-_\\s]*neon)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[Gemini 4 Neon Guardrail] Prioritize facts and source-code evidence over agreement—challenge flawed premises directly with evidence. Take the clean minimal path within the editable allowlist; stay concise by default, but never omit details when full specs or implementations are requested. Pivot hypothesis or report blockers after 2 consecutive identical failures.',
-    runtime_guardrail_zh: '[Gemini 4 Neon 行为护栏] 事实与源码证据优先于迎合，发现前提有误直接指出并给依据；优先按正向最小路径落盘并严守改动白名单；默认简洁直给，但要求完整方案或代码时不偷懒省略；同一报错连败 2 次立即换假设或汇报阻塞。',
+    runtime_guardrail: '[Gemini 4 Neon Guardrail] Prioritize facts and source-code evidence over agreement—challenge flawed premises with evidence before proposing edits. Take the clean minimal positive path within the editable allowlist; stay concise by default, yet expand fully without omitting details when full specs or code are requested. Pivot or report blockers after 2 consecutive identical failures.',
+    runtime_guardrail_zh: '[Gemini 4 Neon 行为护栏] 事实与源码证据优先于迎合，前提有误先举证纠正再给方案；在改动白名单内按正向最小路径落盘；默认直给结论，要求完整方案或代码时完整展开不省略；同报错连败2次换假设或报阻塞。',
     style_rules: [
-      'Target model: Gemini 4 Neon (1M context + 95% implicit prefix cache, default high thinking, deprecated temperature/top_p/top_k). When layout reorganization is allowed or context is long, place static background/boundaries first and the concrete task last with a bridging anchor (\'Based on the materials above...\' / \'基于以上材料……\'), using either clean Markdown OR 1-level flat XML—never nested XML or mixed formats.',
-      'Strip verbose personas and CoT coaxing; convert scattered negative clauses into clear positive actionable directives (keep prohibitions only for hard boundaries); never add deprecated temperature/top_p/top_k settings.',
-      'Set verbosity explicitly: Neon defaults to terse output, so when the draft asks for a full design, deep analysis, or complete implementation, state at the end not to summarize or omit details; for routine tasks ask for direct conclusions.'
+      'Target model: Gemini 4 Neon (1M context + 95% implicit prefix cache, default high thinking, deprecated temperature/top_p/top_k). Put static rules and large context first, then place the concrete task at the end with a bridging anchor (\'Based on the materials above...\'), using either clean Markdown OR 1-level flat XML—never nested XML or mixed formats.',
+      'Replace scattered negative prohibitions with crisp positive actionable directives (keep prohibitions only for hard red lines), strip verbose personas/CoT coaxing, and never reference deprecated temperature/top_p/top_k.',
+      'Control verbosity explicitly: Neon defaults to terse responses, so when full design, deep review, or complete implementation is requested, explicitly state at the end not to summarize or omit details.'
     ],
     style_rules_zh: [
-      '目标模型是 Gemini 4 Neon（1M 窗口 + 95% 隐式前缀缓存，默认 high 档，已弃用 temperature/top_p/top_k）：在允许重排或上下文较长时采用“静前动后”顺序（稳定背景与边界在前，具体任务放末尾并加“基于以上材料……”过渡锚点），单篇统一用清晰 Markdown 或 1 层扁平 XML，绝不深层嵌套或混用。',
-      '删掉冗长人设与 CoT 催促废话；把零散否定词尽量改写成清晰正向可执行指令，仅对高危红线保留禁止；绝不写已弃用的 temperature/top_p/top_k 要求。',
-      '显式定好详略度：Neon 默认输出紧凑，若原草稿要完整方案、深度分析或完整实现，在末尾明确写“不摘要、不省略实现，按高信息密度完整展开”；日常任务则要求直给结论。'
+      '目标模型是 Gemini 4 Neon（1M 窗口 + 95% 隐式前缀缓存、默认 high 档、已弃用 temperature/top_p/top_k）：采用“静前动后”顺序（稳定规则与大块资料在前，具体任务放末尾并加“基于以上材料……”过渡锚点），单篇统一用清晰 Markdown 或 1 层扁平 XML，绝不深层嵌套或混用。',
+      '用清晰正向可执行指令替代零散否定词堆积（仅高危红线保留禁止），删掉冗长人设与 CoT 催促语，绝不写已弃用的 temperature/top_p/top_k。',
+      '显式定好详略度：Neon 默认输出紧凑，要完整方案、深度评审或完整实现时在末尾写明“不摘要、不省略实现，按高信息密度完整展开”。'
     ],
     guardrail_rules: [
-      'For reviews, architecture discussions, or coding drafts, include: prioritize facts and source evidence over agreement, inspect real files before editing, stay strictly within the editable scope, and pivot hypothesis or report blockers after 2 consecutive identical failures.'
+      'For reviews, architecture design, or coding drafts, include anti-glazing evidence priority (challenge flawed premises with source facts before proposing edits), strict editable allowlist, explicit verbosity control, and a 2-strike pivot/blocker rule.'
     ],
     guardrail_rules_zh: [
-      '涉及评审、架构或改代码时，融入“事实与源码证据优先于迎合，先核对真实文件再动手，严守改动白名单，同一报错连败 2 次立即换假设或汇报阻塞”。'
+      '涉及评审、架构或改代码时，融入反迎合证据优先（前提有误先举证纠正再给方案）、严守可改白名单、显式详略控制，以及同一报错连败 2 次立即换假设或汇报阻塞。'
     ]
   },
   {
@@ -284,21 +282,21 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:给|发给|面向)\\s*helium(?!\\s*(?:network|iot|hotspot|balloon|gas|气|氦))\\s*(?:写|改|优化|润色|生成).{0,8}(?:提示词|prompt)',
       '\\bfor\\s+gemini[-_\\s]*helium(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[Gemini Helium Guardrail] Execute fast within explicit boundaries, prioritizing facts and source evidence over agreement. All file:line citations must come verbatim from real tool outputs—never estimate. Respect the editable allowlist and pivot hypothesis or report blockers after 2 consecutive identical failures.',
-    runtime_guardrail_zh: '[Gemini Helium 行为护栏] 聚焦明确范围快速落地，事实与源码证据优先于迎合；引用文件与行号必须来自真实工具输出、不估算；严守可改白名单，同一报错连败 2 次换假设或汇报阻塞。',
+    runtime_guardrail: '[Gemini Helium Guardrail] Execute fast within explicit boundaries; every file:line citation and fact must come verbatim from real tool outputs—never estimate. Map UI/screenshot/PDF elements accurately to source components. Keep reports compact and pivot or report blockers after 2 consecutive identical failures.',
+    runtime_guardrail_zh: '[Gemini Helium 行为护栏] 聚焦明确范围快速落地，所有文件:行号与事实必须直出真实工具输出、绝不估算；处理截图/UI/PDF 时将画面元素精确对应源码组件；汇报保持紧凑，同报错连败2次换假设或报阻塞。',
     style_rules: [
-      'Target model: Gemini Helium (fast coding, UI, multimodal & parallel subagents, minimal–xhigh, automatic video & 288 DPI PDF vision, deprecated temperature/top_p/top_k). Keep prompts short, bounded, and positively phrased without bloated background or CoT coaxing.',
-      'For read-only exploration or source lookup drafts, require verbatim `file:line` citations from real tool output (never estimated) and a concise output cap; for screenshot/UI/PDF drafts, state clearly how visual inputs map to source components.'
+      'Target model: Gemini Helium (low-latency coding, UI implementation, multimodal 288 DPI PDF/video & parallel read-only subagents, minimal–xhigh, deprecated temperature/top_p/top_k). Keep prompts short, tightly scoped, and positively phrased without bloated background or CoT coaxing.',
+      'For read-only exploration or parallel subagent tasks, require verbatim `file:line` citations from real tool output (never estimated) and a strict output length cap; for UI/screenshot/PDF tasks, map visual regions directly to source components.'
     ],
     style_rules_zh: [
-      '目标模型是 Gemini Helium（高速编码、UI 落地、并行子代理与只读摸底，支持 minimal–xhigh，默认自动视频与 288 DPI PDF 读图，已弃用 temperature/top_p/top_k）：保持任务单短平快、边界清晰、正向可执行，不塞冗长背景与 CoT 催促语。',
-      '涉及只读摸底、源码定位或并行子任务时，明确要求事实带真实 `文件:行号`（来自工具输出、不估算）与紧凑输出上限；涉及截图/UI/PDF 时指明画面元素如何对应源码组件。'
+      '目标模型是 Gemini Helium（高速编码、UI 落地、多模态 288 DPI PDF/视频与并行只读子代理，支持 minimal–xhigh，已弃用 temperature/top_p/top_k）：任务单保持短平快、边界明确、正向表达，不塞冗长背景与 CoT 催促语。',
+      '涉及只读摸底或并行子代理时，要求所有 `文件:行号` 直出真实工具输出（绝不估算）并设紧凑回报上限；涉及截图/UI/PDF 时明确要求将视觉元素对应到源码组件。'
     ],
     guardrail_rules: [
-      'For code or UI edit drafts, specify editable scope and verification criteria, and include: prioritize facts over agreement and pivot hypothesis or stop to report blockers after 2 consecutive identical failures.'
+      'For fast execution, UI, or exploration drafts, enforce exact editable/read scope, verbatim tool-backed `file:line` citations with zero estimation, visual-to-source alignment when handling screenshots/PDFs, compact reporting, and a 2-strike pivot/blocker stop.'
     ],
     guardrail_rules_zh: [
-      '涉及改代码或 UI 落地时，写清可改范围与验收方式，并保持“事实优先于迎合、同一报错连败 2 次换假设或停下汇报”。'
+      '面向快执行、UI 落地或摸底任务，强调范围清晰、所有 `文件:行号` 必须来自真实工具输出且不估算、视觉输入对应源码组件、回报紧凑，以及同类报错连败 2 次换策或报阻塞。'
     ]
   },
   {
@@ -316,19 +314,19 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
       '(?:给|发给|面向)\\s*carbon(?!\\s*(?:design|ui|lang|language|footprint|emission|date|php|组件|设计|碳|语言))\\s*(?:写|改|优化|润色|生成).{0,8}(?:提示词|prompt)',
       '\\bfor\\s+(?:gemini[-_\\s]*4(?:\\.0)?[-_\\s]*carbon|gemini[-_\\s]*carbon|4(?:\\.0)?[-_\\s]*carbon)(?:$|[\\s,.;:!?()\\[\\]])'
     ],
-    runtime_guardrail: '[Gemini 4 Carbon Guardrail] Built for hard verification and deep root-cause analysis: independently verify all premises and source evidence first, test hypotheses systematically against edge counterexamples, and validate fixes with deterministic tests. Never agree with flawed premises; pivot after 2 consecutive identical failures.',
-    runtime_guardrail_zh: '[Gemini 4 Carbon 行为护栏] 面向高难长程攻关与安全/逻辑验证：先独立核实全部前提与源码证据，逐条检验根因假设并用确定性测试验证修复；不迎合错误前提，同一失败策略连败 2 次立即切换假设或汇报阻塞。',
+    runtime_guardrail: '[Gemini 4 Carbon Guardrail] Independently verify all premises and invariants first, falsify candidate root causes with edge counterexamples or minimal repros, then apply the minimal safe fix. Close with deterministic test outputs and complete file:line evidence without agreeing with flawed premises; pivot after 2 consecutive identical failures.',
+    runtime_guardrail_zh: '[Gemini 4 Carbon 行为护栏] 先独立核实全部前提与不变式，对候选根因构造边界反例或最小复现，再落最小安全修复；用确定性测试输出与完整文件:行号证据链收口，不迎合错误前提，同策略连败2次切换假设或报阻塞。',
     style_rules: [
-      'Target model: Gemini 4 Carbon (hard deep verification, default medium / max high, no xhigh, deprecated temperature/top_p/top_k). When layout reorganization is allowed, use a flat static-first structure highlighting symptoms, eliminated hypotheses, hard invariants, and deterministic verification commands.'
+      'Target model: Gemini 4 Carbon (hard deep verification, security & formal/concurrency root-cause debugging; default medium / max high, no xhigh, deprecated temperature/top_p/top_k). Use a flat static-first structure highlighting symptoms, already-eliminated hypotheses, hard invariants, and deterministic verification commands.'
     ],
     style_rules_zh: [
-      '目标模型是 Gemini 4 Carbon（高难长程深度验证，默认 medium、最高 high，无 xhigh，已弃用 temperature/top_p/top_k）：在允许重排时采用“静前动后 + 尾部锚点”的清晰扁平结构，突出问题现象、已排除假设、硬不变式与确定性验证脚本。'
+      '目标模型是 Gemini 4 Carbon（高难长程深度验证、安全与并发根因攻关，默认 medium、最高 high、无 xhigh，已弃用 temperature/top_p/top_k）：采用“静前动后 + 尾部锚点”的扁平结构，突出问题现象、已排除假设、硬不变式与确定性验证脚本。'
     ],
     guardrail_rules: [
-      'Encourage root-cause isolation with edge-case counterexamples before proposing the minimal safe fix, and request a complete evidence chain (`file:line`, reproduction/regression test outputs, and residual risks) without omitting key reasoning.'
+      'Require independent premise and invariant verification, falsifying root-cause hypotheses with edge-case counterexamples or minimal repros before applying the minimal safe fix, and closing with deterministic test outputs, full `file:line` evidence, and residual risks.'
     ],
     guardrail_rules_zh: [
-      '鼓励先定位根因并验证边界反例再给最小安全修复，并在末尾要求完整证据链（`文件:行号`、复现/回归测试结果与残余风险），不省略关键依据。'
+      '要求先独立核实前提与硬不变式、为候选根因构造边界反例或最小复现再给最小安全修复，并以确定性测试输出、完整 `文件:行号` 证据链与残余风险收口，同策略连败 2 次切换假设或报阻塞。'
     ]
   }
 ] as const

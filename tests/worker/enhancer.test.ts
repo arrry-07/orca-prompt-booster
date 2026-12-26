@@ -357,7 +357,7 @@ test('matches target-model profiles from built-in defaults or SSOT and injects m
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath }
   })
   assert.match(dsMsg.system, /Target-model adaptation \(DeepSeek-V4\.1-Flash \(1214\)\)/)
-  assert.match(dsMsg.system, /不要过度思考/)
+  assert.match(dsMsg.system, /不在脑内预演全项目/)
 
   const parsed = parsePageMessage({
     type: 'enhance',
@@ -484,7 +484,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and ligh
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
   })
   assert.match(zhWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
-  assert.match(zhWithGuardrail.system, /不要过度思考/)
+  assert.match(zhWithGuardrail.system, /不在脑内预演全项目/)
   assert.match(zhWithGuardrail.system, /Precedence: rewrite intensity \(`light`\) and format preservation \(`preserveFormat: true`\)/)
 
   // appendModelConstraints: false physically omits guardrail_rules text completely.
@@ -493,8 +493,8 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and ligh
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: false }
   })
   assert.match(zhWithoutGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
-  assert.doesNotMatch(zhWithoutGuardrail.system, /不要过度思考/)
-  assert.doesNotMatch(zhWithoutGuardrail.system, /Do not overthink/)
+  assert.doesNotMatch(zhWithoutGuardrail.system, /不在脑内预演全项目/)
+  assert.doesNotMatch(zhWithoutGuardrail.system, /mentally simulating the whole project/)
   assert.match(zhWithoutGuardrail.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
 
   // Pure English draft selects English style_rules and guardrail_rules (no Chinese style/guardrail rules).
@@ -503,7 +503,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and ligh
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
   })
   assert.match(enWithGuardrail.system, /Target model: DeepSeek-V4\.1-Flash/)
-  assert.match(enWithGuardrail.system, /Do not overthink/)
+  assert.match(enWithGuardrail.system, /mentally simulating the whole project/)
   assert.doesNotMatch(enWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
 
   const enWithoutGuardrail = buildEnhancementMessages({
@@ -511,8 +511,8 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and ligh
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: false }
   })
   assert.match(enWithoutGuardrail.system, /Target model: DeepSeek-V4\.1-Flash/)
-  assert.doesNotMatch(enWithoutGuardrail.system, /Do not overthink/)
-  assert.doesNotMatch(enWithoutGuardrail.system, /不要过度思考/)
+  assert.doesNotMatch(enWithoutGuardrail.system, /mentally simulating the whole project/)
+  assert.doesNotMatch(enWithoutGuardrail.system, /不在脑内预演全项目/)
 })
 
 test('explicit draft matching handles positive mentions, avoids homonym false positives, and picks last mention', () => {
