@@ -167,7 +167,7 @@ export type PageMessage =
   | { type: 'set'; settings: Partial<Pick<Settings, 'primary' | 'history' | 'historyTurns'>> }
 
 export type WorkerMessage =
-  | { type: 'config'; settings: Settings; models: ModelOption[] }
+  | { type: 'config'; settings: Settings; models: ModelOption[]; modelPatterns?: string[] }
   | { type: 'result'; requestId: string; result: EnhanceResult }
 
 // ---------------------------------------------------------------- panel <-> worker

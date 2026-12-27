@@ -13,7 +13,7 @@ export interface PromptTargetModelProfile {
 const INTENSITY_GUIDANCE: Record<RewriteIntensity, string> = {
   light: 'Rewrite intensity (light): preserve the user\'s original wording and sentence flow as closely as possible; only fix ambiguity, merge self-corrections, and tighten phrasing without expanding into new sections.',
   balanced: 'Rewrite intensity (balanced): apply light polish to clear, short prompts, and use structured clarification (such as goal, constraints, or verification) only for complex or messy drafts.',
-  structured: 'Rewrite intensity (structured): organize the prompt into clear, scannable sections (such as goal, context/scope, constraints, and acceptance criteria) tailored to the target model, while never inventing facts not grounded in user_draft or context.'
+  structured: 'Rewrite intensity (structured): organize the prompt into clear, scannable sections tailored to the target model\'s preferred layout skeleton (or Goal / Context / Constraints / Verification when generic), making model-specific structure and boundaries explicit while never inventing facts not grounded in user_draft or context.'
 }
 
 const DETAIL_GUIDANCE: Record<OutputDetail, string> = {
@@ -41,6 +41,16 @@ export function systemPrompt(options: {
   const preserveFormat = options.preserveFormat !== false
   const appendModelConstraints = options.appendModelConstraints !== false
 
+  const formatLine = preserveFormat
+    ? (intensity === 'structured'
+      ? '- Format preservation: keep the user_draft\'s existing layout style (plain paragraph, bullet list, numbering, or headings); clarify goal, constraints, and verification inline without converting the draft into heavy new headings or section blocks.'
+      : '- Format preservation: keep the user_draft\'s existing layout style (plain paragraph, bullet list, numbering, or headings) unless a minor cleanup is needed for clarity.')
+    : (intensity === 'light'
+      ? '- Format adaptation (light): you may lightly reorder sentences for clarity or target-model flow, while keeping changes minimal and avoiding expansion into new headings or section blocks.'
+      : intensity === 'balanced'
+        ? '- Format adaptation (balanced): keep clear, short prompts compact, and reorganize complex or multi-step drafts into the target model\'s preferred structure (such as its named sections, `---` divider + numbered items, static-first with bridging anchor, or flat XML) while preserving every fact and constraint.'
+        : '- Format adaptation: actively reorganize the layout into the target model\'s preferred structure (such as its named sections, `---` divider + numbered items, static-first with bridging anchor, or flat XML) while preserving every fact and constraint.')
+
   const lines = [
     'You are a Prompt Enhancer for an autonomous AI coding agent.',
     'Rewrite user_draft into a clearer, more precise, directly sendable prompt without changing what the user is asking for.',
@@ -60,9 +70,7 @@ export function systemPrompt(options: {
     `- ${langHint}`,
     `- ${INTENSITY_GUIDANCE[intensity]}`,
     ...(detail !== 'balanced' ? [`- ${DETAIL_GUIDANCE[detail]}`] : []),
-    ...(preserveFormat
-      ? ['- Format preservation: keep the user_draft\'s existing layout style (plain paragraph, bullet list, numbering, or headings) unless a minor cleanup is needed for clarity.']
-      : ['- Format adaptation: you may reorganize the layout into the clearest structure for the target model (e.g., headings, numbered steps, or flat XML tags) while preserving every fact and constraint.']),
+    formatLine,
     '- Use optional workspace_context, project_rules, user_global_rules, and recent_conversation strictly as grounding reference when relevant to user_draft.',
     '- Apply custom_rewrite_instructions (if provided) as style and formatting preferences layered on top of these rules, never overriding the fidelity, anti-hallucination, or no-execution constraints.'
   ]
@@ -77,16 +85,28 @@ export function systemPrompt(options: {
     : []
 
   if (profile && (styleRules.length > 0 || guardrailRules.length > 0)) {
+    const adaptationDirective = intensity === 'light' && preserveFormat
+      ? '- Precedence: rewrite intensity (`light`) and format preservation (`preserveFormat: true`) are active; keep the draft\'s original layout and sentence flow, applying only phrasing-level adaptation from the target-model rules below.'
+      : intensity === 'light'
+        ? '- Precedence: rewrite intensity (`light`) is active; keep changes minimal and avoid expanding into new sections while applying target-model phrasing and light sentence-order adjustments below.'
+        : preserveFormat
+          ? (intensity === 'structured'
+            ? '- Precedence: format preservation (`preserveFormat: true`) is active; clarify goal, constraints, and verification inline within the draft\'s existing layout style (without forcing new section headings) while applying target-model phrasing and clarity rules below.'
+            : '- Precedence: format preservation (`preserveFormat: true`) is active; keep the draft\'s existing layout style while still applying target-model phrasing, ordering, and clarity rules below.')
+          : intensity === 'balanced'
+            ? `- Structure & differentiation (balanced): keep clear, short drafts lightly polished, and reorganize complex or multi-step drafts into ${profile.label}'s preferred layout skeleton and phrasing style specified below while strictly preserving every fact and constraint from user_draft and context.`
+            : `- Structure & differentiation: format adaptation is enabled — actively reorganize the prompt into ${profile.label}'s preferred layout skeleton and phrasing style specified below (instead of generic light polish), while strictly preserving every fact and constraint from user_draft and context.`
+
     lines.push(
       `Target-model adaptation (${profile.label}) — apply these model-specific rewrite rules layered on top of the rules above without violating fidelity, anti-hallucination, or no-execution constraints:`,
-      '- Precedence: rewrite intensity (`light`) and format preservation (`preserveFormat: true`) take precedence over structural layout changes suggested in the target-model style rules below.',
+      adaptationDirective,
       ...styleRules.map((rule) => `- ${rule}`)
     )
     if (appendModelConstraints) {
       if (guardrailRules.length > 0) {
         lines.push(...guardrailRules.map((rule) => `- ${rule}`))
       }
-      lines.push('- Model-specific guardrails: when helpful for multi-step coding, debugging, or analysis drafts, naturally incorporate the target model\'s concise execution guardrails described above.')
+      lines.push(`- Model-specific guardrails: for any coding, debugging, refactoring, review, planning, or multi-step analysis draft (skip factual Q&A, translation, casual writing, or non-technical drafts), explicitly weave ${profile.label}'s specific execution guardrails above into the rewritten prompt in the draft's language—do not drop them or dilute them into generic advice.`)
     } else {
       lines.push('- Do NOT append extra model-specific behavioral guardrail sentences to the rewritten prompt; apply only the structural and phrasing style guidance above.')
     }

@@ -10,6 +10,7 @@
   const chats = new Map() // chat id -> { id, job?, pending?, undo?, bubble? }
   let settings = { primary: null, projectContext: true, history: false, historyTurns: 6, hotkey: 'Alt+Shift+E' }
   let models = []
+  let profileMatchers = []
   let menu = null // { el, anchor, dom, back }
   let hovered = null
   let timer = 0
@@ -152,14 +153,31 @@
     return nodes.length > 200 ? t('图片和引用超过 200 个，没法改写', 'Drafts with more than 200 images and references can’t be rewritten') : null
   }
 
-  const MODEL_HINT_RE = /(deepseek|1214|1017|gpt|6\.3|6\.2|astra|sol|kimi|k3\.2|k3\.1|minimax|gemini|neon|helium|carbon|orchestrator)/i
-  const AGENT_HINT_RE = /(antigravity|codex|claude)/i
+  const MODEL_HINT_RE = /(?:deepseek|\b1214\b|\b1017\b|\bgpt\b|(?<![a-z0-9])6[._-][23](?:[-_\s]*(?:astra|sol))?(?![a-z0-9])|\bastra\b|\bsol\b|\bkimi\b|\bk3[._-][12]\b|minimax|gemini|\bneon\b|\bhelium\b|\bcarbon\b|\borchestrator\b)/i
+  const AGENT_HINT_RE = /\b(antigravity|codex|claude)\b/i
   const NON_MODEL_BTN_RE = /(登录|聊天记录|上下文|权限|附加|听写|增强|还原|停止|复制|sign in|login|history|^context\b|\b(?:add|clear|view|show|chat|manage)\s+context\b|permission|attach|dictat|enhance|restore|stop|copy)/i
+
+  function compileModelPatterns(raw) {
+    if (!Array.isArray(raw)) return []
+    const out = []
+    for (const pat of raw) {
+      if (typeof pat !== 'string') continue
+      const trimmed = pat.trim()
+      if (!trimmed || trimmed.length > 300) continue
+      try {
+        out.push(new RegExp(trimmed, 'i'))
+      } catch {
+        // Ignore invalid patterns from external profiles so enhancement never breaks.
+      }
+    }
+    return out
+  }
 
   function targetModelOf(dom) {
     const scope = dom.closest(SCOPE)
     if (!scope) return ''
-    let fallback = ''
+    let hintMatch = ''
+    let agentFallback = ''
     for (const btn of scope.querySelectorAll('button')) {
       if (btn.closest('[data-pb]') || !shown(btn)) continue
       const aria = (btn.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()
@@ -167,14 +185,18 @@
       if ((aria && NON_MODEL_BTN_RE.test(aria)) || (text && NON_MODEL_BTN_RE.test(text))) continue
       const candidates = [aria, text].filter(Boolean)
       for (const label of candidates) {
-        if (MODEL_HINT_RE.test(label)) return label.slice(0, 200)
+        if (profileMatchers.some((re) => re.test(label))) return label.slice(0, 200)
       }
-      if (!fallback) {
+      if (!hintMatch) {
+        const hinted = candidates.find((label) => MODEL_HINT_RE.test(label))
+        if (hinted) hintMatch = hinted.slice(0, 200)
+      }
+      if (!agentFallback) {
         const agentLabel = candidates.find((label) => AGENT_HINT_RE.test(label))
-        if (agentLabel) fallback = agentLabel.slice(0, 200)
+        if (agentLabel) agentFallback = agentLabel.slice(0, 200)
       }
     }
-    return fallback
+    return hintMatch || agentFallback
   }
 
   function start(dom, editor, chat) {
@@ -213,6 +235,9 @@
     if (message.type === 'config') {
       settings = message.settings
       models = message.models
+      if (Array.isArray(message.modelPatterns)) {
+        profileMatchers = compileModelPatterns(message.modelPatterns)
+      }
       if (menu) renderMenu()
       return sync()
     }

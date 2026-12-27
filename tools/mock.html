@@ -140,11 +140,12 @@
       { sourceId: 'codex', model: 'gpt-mini', label: 'gpt-mini', group: 'Codex', costly: true },
       { sourceId: 'agy', model: 'gemini-helium-low', label: 'gemini-helium-low', group: 'Antigravity', costly: true }
     ],
-    config(patch = {}, models = mock.models) {
+    config(patch = {}, models = mock.models, modelPatterns) {
       window.__promptBooster.receive({
         type: 'config',
         settings: { primary: { sourceId: 'magpie', model: 'group/minimax-m4' }, projectContext: true, history: false, historyTurns: 6, hotkey: 'Alt+Shift+E', ...patch },
-        models
+        models,
+        ...(modelPatterns !== undefined ? { modelPatterns } : {})
       })
     }
   }

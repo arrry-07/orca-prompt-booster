@@ -125,7 +125,9 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
   function currentConfigMessage(): WorkerMessage {
     const sources = currentSources()
     const models = buildModelOptions(sources, modelCache, [settings.primary, settings.fallback])
-    return { type: 'config', settings, models }
+    const snap = summarizeModelProfiles(settings.profilesPath)
+    const modelPatterns = [...new Set(snap.profiles.flatMap((p) => p.matchPatterns))]
+    return { type: 'config', settings, models, modelPatterns }
   }
 
   function resolveSource(id: string): ResolvedSource | null {
@@ -348,6 +350,7 @@ export async function activateWithOptions(orca: OrcaWorkerApi, options: Activate
     clearProfilesCache()
     const next = currentPanelState()
     orca.panels.post('state.changed', next)
+    bridge.broadcast(currentConfigMessage())
     return next
   })
 

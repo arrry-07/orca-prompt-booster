@@ -473,19 +473,66 @@ test('strictly avoids cross-family misrouting, honors fallback/forced/off modes 
   )
 })
 
-test('v3 style_rules vs guardrail_rules separation, language selection, and light/preserveFormat precedence', () => {
+test('v3 style_rules vs guardrail_rules separation, language selection, and full 6-way intensity/preserveFormat matrix', () => {
   const missingPath = join(tmpdir(), 'nonexistent-model-profiles-v3.json')
-  assert.equal(SYNCED_PROFILES_UPDATED, '2026-12-26')
+  assert.equal(SYNCED_PROFILES_UPDATED, '2026-12-27')
   assert.equal(BUILTIN_MODEL_PROFILES_DATA.length, 9)
 
-  // Chinese draft with appendModelConstraints: true injects Chinese style + guardrail rules.
+  // 1. balanced + preserveFormat: true (DEFAULT_SETTINGS)
   const zhWithGuardrail = buildEnhancementMessages({
     req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
   })
   assert.match(zhWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
   assert.match(zhWithGuardrail.system, /不在脑内预演全项目/)
-  assert.match(zhWithGuardrail.system, /Precedence: rewrite intensity \(`light`\) and format preservation \(`preserveFormat: true`\)/)
+  assert.match(zhWithGuardrail.system, /Precedence: format preservation \(`preserveFormat: true`\) is active/)
+  assert.doesNotMatch(zhWithGuardrail.system, /Precedence: rewrite intensity \(`light`\)/)
+  assert.match(zhWithGuardrail.system, /skip factual Q&A, translation, casual writing, or non-technical drafts/)
+  assert.match(zhWithGuardrail.system, /explicitly weave DeepSeek-V4\.1-Flash \(1214\)'s specific execution guardrails/)
+
+  // 2. light + preserveFormat: true
+  const lightPreserve = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'light', preserveFormat: true }
+  })
+  assert.match(lightPreserve.system, /Precedence: rewrite intensity \(`light`\) and format preservation \(`preserveFormat: true`\) are active/)
+  assert.doesNotMatch(lightPreserve.system, /actively reorganize/)
+
+  // 3. light + preserveFormat: false (must NOT contradict itself with "actively reorganize")
+  const lightAdapt = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'light', preserveFormat: false }
+  })
+  assert.match(lightAdapt.system, /Format adaptation \(light\):/)
+  assert.match(lightAdapt.system, /Precedence: rewrite intensity \(`light`\) is active/)
+  assert.doesNotMatch(lightAdapt.system, /actively reorganize/)
+
+  // 4. balanced + preserveFormat: false (keeps short drafts compact while allowing complex restructuring)
+  const balancedAdapt = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'balanced', preserveFormat: false }
+  })
+  assert.match(balancedAdapt.system, /Format adaptation \(balanced\):/)
+  assert.match(balancedAdapt.system, /Structure & differentiation \(balanced\): keep clear, short drafts lightly polished/)
+  assert.doesNotMatch(balancedAdapt.system, /instead of generic light polish/)
+
+  // 5. structured + preserveFormat: true (inline clarification without forcing new headings)
+  const structuredPreserve = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'structured', preserveFormat: true }
+  })
+  assert.match(structuredPreserve.system, /clarify goal, constraints, and verification inline/)
+  assert.match(structuredPreserve.system, /Precedence: format preservation \(`preserveFormat: true`\) is active; clarify goal, constraints, and verification inline/)
+  assert.doesNotMatch(structuredPreserve.system, /actively reorganize/)
+
+  // 6. structured + preserveFormat: false (strongest model-specific layout reorganization)
+  const structuredAdapt = buildEnhancementMessages({
+    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'structured', preserveFormat: false, appendModelConstraints: true }
+  })
+  assert.doesNotMatch(structuredAdapt.system, /Precedence:/)
+  assert.match(structuredAdapt.system, /Format adaptation: actively reorganize/)
+  assert.match(structuredAdapt.system, /Structure & differentiation: format adaptation is enabled — actively reorganize the prompt into Gemini 4 Neon's preferred layout skeleton/)
 
   // appendModelConstraints: false physically omits guardrail_rules text completely.
   const zhWithoutGuardrail = buildEnhancementMessages({

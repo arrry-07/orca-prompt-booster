@@ -375,14 +375,24 @@ orcaTest('only overlapping connection tests for the same source and model share 
   }
 })
 
-orcaTest('profiles.reload clears cache and returns refreshed profile snapshot', async () => {
+orcaTest('profiles.reload clears cache, returns refreshed snapshot, and broadcasts modelPatterns in config', async () => {
   const { mockHost, mountWorker } = orcaTesting!
   const host = mockHost()
-  const worker = await mountWorker({ default: (orca) => activateWithOptions(orca), deactivate }, { host })
+  const broadcasts: WorkerMessage[] = []
+  const worker = await mountWorker({
+    default: (orca) => activateWithOptions(orca, {
+      createBridgeFn: () => ({ start() {}, async stop() {}, sendTo() {}, broadcast(msg) { broadcasts.push(msg) } })
+    }),
+    deactivate
+  }, { host })
   try {
+    const before = broadcasts.length
     const reloaded = await worker.request('profiles.reload', {})
     assert.equal(reloaded.modelProfiles?.loaded, true)
     assert.ok((reloaded.modelProfiles?.profiles.length ?? 0) >= 1)
+    assert.equal(broadcasts.length, before + 1)
+    const last = broadcasts.at(-1)
+    assert.ok(last && last.type === 'config' && Array.isArray(last.modelPatterns) && last.modelPatterns.length > 0)
   } finally {
     await worker.deactivate()
   }

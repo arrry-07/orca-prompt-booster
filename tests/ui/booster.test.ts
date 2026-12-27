@@ -332,6 +332,52 @@ describe('page script', () => {
     await enhance(`'审架构'`)
     assert.equal((await request()).targetModel, 'Gemini 4 Neon · 1M context')
     await reply('审查架构')
+
+    // Word-boundary guard: unrelated toolbar buttons containing "sol" (Console / Resolve conflicts / Solarized Light)
+    // placed BEFORE the real model button must NEVER hijack or short-circuit targetModel detection.
+    await run(`(() => {
+      const left = mock.scope().querySelector('.left')
+      for (const label of ['Console', 'Resolve conflicts', 'Solarized Light']) {
+        const b = document.createElement('button')
+        b.className = 'ctl'
+        b.setAttribute('aria-label', label)
+        b.textContent = label
+        left.prepend(b)
+      }
+      const m = document.querySelector('.model')
+      m.setAttribute('aria-label', 'GPT-6.2 Sol 中, Codex')
+      m.querySelector('span').textContent = 'GPT-6.2 Sol 中, Codex'
+    })()`)
+    await enhance(`'查一下边界'`)
+    assert.equal((await request()).targetModel, 'GPT-6.2 Sol 中, Codex')
+    await reply('排查边界')
+
+    // Dynamic profile matchPatterns broadcast from worker take priority and support custom external aliases
+    // without hardcoding private routing names into booster.js.
+    await run(`mock.config({}, mock.models, ['custom[-_\\\\s]*fast[-_\\\\s]*route', '自定义快路由', 'gpt[-_\\\\s]*6[._-]2[-_\\\\s]*sol'])`)
+    for (const label of ['自定义快路由, Codex', 'group/custom-fast-route']) {
+      await run(`(() => { const b = document.querySelector('.model'); b.setAttribute('aria-label', ${JSON.stringify(label)}); b.querySelector('span').textContent = ${JSON.stringify(label)} })()`)
+      await enhance(`'排查一下'`)
+      assert.equal((await request()).targetModel, label)
+      await reply('排查结果')
+    }
+
+    // Even if an earlier button matches generic MODEL_HINT_RE (e.g. "GPT-5 Turbo"), a later button matching
+    // an active profile pattern must win over the weaker hint fallback.
+    await run(`(() => {
+      const left = mock.scope().querySelector('.left')
+      const hintBtn = document.createElement('button')
+      hintBtn.className = 'ctl'
+      hintBtn.setAttribute('aria-label', 'GPT-5 Turbo')
+      hintBtn.textContent = 'GPT-5 Turbo'
+      left.prepend(hintBtn)
+      const m = document.querySelector('.model')
+      m.setAttribute('aria-label', 'group/custom-fast-route')
+      m.querySelector('span').textContent = 'group/custom-fast-route'
+    })()`)
+    await enhance(`'优先匹配精确档案'`)
+    assert.equal((await request()).targetModel, 'group/custom-fast-route')
+    await reply('精确命中')
   })
 
   test('ArrowDown and ArrowUp do not throw when the menu has no enabled buttons', async () => {
