@@ -38,6 +38,36 @@ const REFUSAL_ONLY_RE = /^(?:i\s+(?:cannot|can't|am\s+unable)\s+.*|sorry,?\s+i\s
 const TRUNCATED_REASONS = new Set(['length', 'max_tokens', 'max_output_tokens', 'incomplete'])
 const PLACEHOLDER_RE = /⟦(\d+)⟧/g
 const FALLBACK_CODES = new Set<ErrorCode>(['network', 'rate-limit', 'quota', 'timeout', 'empty', 'placeholders', 'unknown'])
+const STRUCTURED_HEADING_RE = /^\s*#{1,3}\s*(?:\d+\.\s*)?(?:目标|范围|入口|约束|完成标准|验收|背景|输出要求|任务|禁止事项|(?:Goal|Context|Constraints|Done When|Verification|Scope|Task)\b)/gim
+const STRUCTURED_XML_RE = /<(?:提示词|task|constraints|goal)\b[^>]*>/i
+const REVISION_WORD_RE = /等等[，,。！\s]|等一下[，,]|(?:^|[，,。！ ])(?:不对|改口|换成|算了)|改成.{1,28}改成|\b(?:actually|on second thought|scratch that)\b/i
+const WRITE_PROMPT_REQ_RE = /(?:写|生成|拟|出|改|优化|润色)(?:[^，。！？\n]{0,16})(?:提示词|prompt)|\b(?:write|draft|create|optimize)\b.{0,24}\bprompt\b/i
+const REFERENTIAL_DRAFT_RE = /(?:继续|接着|刚才|上面|上述|前面|之前|上次|原样|照旧|这个|那个|这处|那处|该问题|该报错|当前改动|\b(?:continue|previous|above|earlier|as discussed|that bug|this error|this issue)\b)/i
+const CODEX_HOST_RUNTIME_GUARDRAIL_RE = /,\s*Codex\s*$/i
+
+export interface DraftClassification {
+  shortClear: boolean
+  referentialShort: boolean
+  alreadyStructured: boolean
+  explicitPromptRequest: boolean
+}
+
+export function classifyDraftForBooster(draft: string): DraftClassification {
+  const trimmed = draft.trim()
+  const explicitPromptRequest = WRITE_PROMPT_REQ_RE.test(trimmed)
+  const headingMatches = trimmed.match(STRUCTURED_HEADING_RE) ?? []
+  const alreadyStructured = headingMatches.length >= 2 || STRUCTURED_XML_RE.test(trimmed)
+  const clauses = trimmed.split(/[,，；;。\n！？!?]+/).map((s) => s.trim()).filter(Boolean)
+  const isShortSimple = !alreadyStructured
+    && !explicitPromptRequest
+    && trimmed.length > 0
+    && trimmed.length < 80
+    && clauses.length <= 2
+    && !REVISION_WORD_RE.test(trimmed)
+  const referentialShort = isShortSimple && REFERENTIAL_DRAFT_RE.test(trimmed)
+  const shortClear = isShortSimple && !referentialShort
+  return { shortClear, referentialShort, alreadyStructured, explicitPromptRequest }
+}
 
 export interface EnhancementPayload {
   user_draft: string
@@ -67,14 +97,37 @@ export function buildEnhancementMessages(options: {
     unmatchedFallback: options.settings.unmatchedFallback,
     profilesPath: options.settings.profilesPath
   })
+  const draftClass = classifyDraftForBooster(options.req.draft)
+  // Deduplicate runtime guardrail ONLY on Codex (where model_profile_hook.py injects it);
+  // Antigravity and forced profiles honor the user's appendModelConstraints setting.
+  const hasHostRuntimeGuardrail = match.reason === 'detected-model'
+    && !draftClass.explicitPromptRequest
+    && CODEX_HOST_RUNTIME_GUARDRAIL_RE.test(options.req.targetModel ?? '')
+  const effectiveIntensity = (draftClass.shortClear || draftClass.alreadyStructured)
+    ? 'light'
+    : options.settings.rewriteIntensity
+  const effectiveDetail = draftClass.shortClear ? 'concise' : options.settings.outputDetail
+  const effectivePreserveFormat = (draftClass.shortClear || draftClass.alreadyStructured)
+    ? true
+    : options.settings.preserveFormat
+  const effectiveAppendConstraints = (
+    draftClass.shortClear
+    || draftClass.alreadyStructured
+    || hasHostRuntimeGuardrail
+  )
+    ? false
+    : options.settings.appendModelConstraints
+
   const system = systemPrompt({
     placeholders: options.req.placeholders,
     fallbackLanguage: options.fallbackLanguage,
     targetModelProfile: targetModelProfile ? selectProfileRulesForDraft(targetModelProfile, options.req.draft) : null,
-    rewriteIntensity: options.settings.rewriteIntensity,
-    outputDetail: options.settings.outputDetail,
-    preserveFormat: options.settings.preserveFormat,
-    appendModelConstraints: options.settings.appendModelConstraints
+    rewriteIntensity: effectiveIntensity,
+    outputDetail: effectiveDetail,
+    preserveFormat: effectivePreserveFormat,
+    appendModelConstraints: effectiveAppendConstraints,
+    alreadyStructured: draftClass.alreadyStructured,
+    shortClear: draftClass.shortClear
   })
   const fields: Record<string, string> = {}
   const budget = MAX_ENHANCE_INPUT_BYTES - Buffer.byteLength(system)
@@ -109,14 +162,19 @@ export function buildEnhancementMessages(options: {
 
   addField('user_draft', cleanField(options.req.draft, MAX_DRAFT_CHARS, extraSecrets), { maxFieldBytes: MAX_DRAFT_CHARS * 4 })
   addField('custom_rewrite_instructions', cleanField(options.settings.instructions, MAX_INSTRUCTIONS_CHARS, extraSecrets), { maxFieldBytes: MAX_INSTRUCTIONS_CHARS * 4 })
-  if (options.settings.projectContext && options.contextBundle) {
+  const skipAmbientContext = draftClass.shortClear || draftClass.alreadyStructured
+  if (!skipAmbientContext && options.settings.projectContext && options.contextBundle) {
     addField('workspace_context', formatWorkspaceContext(options.contextBundle, extraSecrets), { maxFieldBytes: MAX_WORKSPACE_CONTEXT_CHARS * 4 })
     addField('project_rules', formatRules(options.contextBundle.projectRules, MAX_PROJECT_RULES_CHARS, extraSecrets), { maxFieldBytes: MAX_PROJECT_RULES_CHARS * 4 })
   }
-  if (options.settings.globalRules && options.contextBundle) {
+  if (!skipAmbientContext && options.settings.globalRules && options.contextBundle) {
     addField('user_global_rules', formatRules(options.contextBundle.globalRules, MAX_GLOBAL_RULES_CHARS, extraSecrets), { maxFieldBytes: MAX_GLOBAL_RULES_CHARS * 4 })
   }
-  if (options.settings.projectContext && options.settings.history) {
+  const keepRecentConversation = !draftClass.alreadyStructured
+    && options.settings.projectContext
+    && options.settings.history
+    && (draftClass.referentialShort || !draftClass.shortClear || options.req.turns.length > 0)
+  if (keepRecentConversation) {
     const summary = trimConversationTurns(options.req.turns, {
       maxTurns: options.settings.historyTurns,
       maxChars: options.settings.historyMaxChars,
@@ -257,8 +315,9 @@ export async function enhanceDraft(options: {
   })
 
   try {
+    const preClass = classifyDraftForBooster(req.draft)
     let contextBundle: ProjectContextBundle | null = null
-    if (settings.projectContext || settings.globalRules) {
+    if (!(preClass.shortClear || preClass.alreadyStructured) && (settings.projectContext || settings.globalRules)) {
       contextBundle = await collectProjectContext({
         workspacePath: options.workspacePath,
         includeProject: settings.projectContext,

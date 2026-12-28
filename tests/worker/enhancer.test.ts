@@ -68,11 +68,11 @@ test('buildEnhancementMessages uses PowerTools JSON fields, gates history on pro
   const turns = [{ role: 'user' as const, text: '把按钮改成圆角' }, { role: 'assistant' as const, text: '好的，已规划圆角方案' }]
 
   const full = buildEnhancementMessages({
-    req: makeReq({ draft: '继续改', turns }),
+    req: makeReq({ draft: '继续改一下登录、注册和找回密码三个模块的校验逻辑，等等，别动后端接口签名，另外补充对应的回归单测并核对报错提示文案，最后输出具体改动文件和命令。', turns }),
     settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true, globalRules: true, instructions: '简洁一点' },
     contextBundle: bundle
   })
-  assert.equal(full.payload.user_draft, '继续改')
+  assert.equal(full.payload.user_draft, '继续改一下登录、注册和找回密码三个模块的校验逻辑，等等，别动后端接口签名，另外补充对应的回归单测并核对报错提示文案，最后输出具体改动文件和命令。')
   assert.equal(full.payload.custom_rewrite_instructions, '简洁一点')
   assert.ok(full.payload.workspace_context?.includes('Project: demo'))
   assert.ok(full.payload.project_rules?.includes('[AGENTS.md]'))
@@ -82,7 +82,7 @@ test('buildEnhancementMessages uses PowerTools JSON fields, gates history on pro
   // projectContext off disables workspace_context, project_rules, AND recent_conversation,
   // while user_global_rules stays independently controlled by globalRules.
   const globalOnly = buildEnhancementMessages({
-    req: makeReq({ draft: '继续改', turns }),
+    req: makeReq({ draft: '继续改一下登录、注册和找回密码三个模块的校验逻辑，等等，别动后端接口签名，另外补充对应的回归单测并核对报错提示文案，最后输出具体改动文件和命令。', turns }),
     settings: { ...DEFAULT_SETTINGS, projectContext: false, history: true, globalRules: true },
     contextBundle: bundle
   })
@@ -93,7 +93,7 @@ test('buildEnhancementMessages uses PowerTools JSON fields, gates history on pro
 
   // Default settings (projectContext true, history false) omit recent_conversation.
   const defaultMsg = buildEnhancementMessages({
-    req: makeReq({ draft: '就按刚才说的继续改', turns }),
+    req: makeReq({ draft: '就按刚才说的继续改登录、注册和找回密码三个模块的表单校验、错误提示文案、超时重试与断网恢复逻辑，注意不要改动现有后端接口和单测，最后给出验证命令。', turns }),
     settings: DEFAULT_SETTINGS,
     contextBundle: bundle
   })
@@ -108,7 +108,7 @@ test('buildEnhancementMessages enforces MAX_ENHANCE_INPUT_BYTES and preserves ne
     text: `TURN_${i}_` + '<&>'.repeat(5000)
   }))
   const built = buildEnhancementMessages({
-    req: makeReq({ draft: '继续', turns }),
+    req: makeReq({ draft: '继续处理上述多个模块的状态同步与并发竞态修复，同时核对直接调用方和异常处理边界，保持现有接口兼容性不变，最后补全对应回归测试并附原始输出。', turns }),
     settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true, historyMaxChars: 64000 },
     contextBundle: null
   })
@@ -353,11 +353,11 @@ test('matches target-model profiles from built-in defaults or SSOT and injects m
   )
 
   const dsMsg = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    req: makeReq({ draft: '修一下认证模块中多并发刷新令牌竞态导致的偶发 401 报错，先核对调用方再最小局部修复并补充对应单元测试验证', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath }
   })
   assert.match(dsMsg.system, /Target-model adaptation \(DeepSeek-V4\.1-Flash \(1214\)\)/)
-  assert.match(dsMsg.system, /不在脑内预演全项目/)
+  assert.doesNotMatch(dsMsg.system, /不在脑内预演全项目/)
 
   const parsed = parsePageMessage({
     type: 'enhance',
@@ -438,9 +438,9 @@ test('strictly avoids cross-family misrouting, honors fallback/forced/off modes 
   assert.equal(bad.rewriteIntensity, 'balanced')
   assert.equal(bad.outputDetail, 'balanced')
 
-  // Tuning parameters take real effect in built system prompt.
+  // Tuning parameters take real effect in built system prompt (long draft avoids shortClear bypass).
   const tuned = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'GPT-6.2 Sol 中, Codex' }),
+    req: makeReq({ draft: '修一下认证模块里多个并发刷新令牌请求触发的偶发 401 报错，核对上下游调用方与错误处理边界后再做最小修改，保留现有单测并通过完整验证。', targetModel: 'GPT-6.2 Sol 中, Codex' }),
     settings: {
       ...DEFAULT_SETTINGS,
       rewriteIntensity: 'structured',
@@ -471,16 +471,24 @@ test('strictly avoids cross-family misrouting, honors fallback/forced/off modes 
     resolveTargetModelProfile({ targetModel: 'GPT-5 Turbo', draft: '修接口', profilesPath: missingPath }).profile,
     null
   )
+  assert.equal(
+    resolveTargetModelProfile({ targetModel: 'Orchestrator (Neon), Antigravity', draft: '整理这段需求', profilesPath: missingPath }).profile?.id,
+    'gemini-4-neon'
+  )
+  assert.equal(
+    resolveTargetModelProfile({ targetModel: 'Orchestrator (Carbon), Antigravity', draft: '整理这段需求', profilesPath: missingPath }).profile?.id,
+    'gemini-4-carbon'
+  )
 })
 
 test('v3 style_rules vs guardrail_rules separation, language selection, and full 6-way intensity/preserveFormat matrix', () => {
   const missingPath = join(tmpdir(), 'nonexistent-model-profiles-v3.json')
-  assert.equal(SYNCED_PROFILES_UPDATED, '2026-12-27')
+  assert.equal(SYNCED_PROFILES_UPDATED, '2026-12-28')
   assert.equal(BUILTIN_MODEL_PROFILES_DATA.length, 9)
 
-  // 1. balanced + preserveFormat: true (DEFAULT_SETTINGS)
+  // 1. balanced + preserveFormat: true (explicit prompt request keeps guardrail)
   const zhWithGuardrail = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    req: makeReq({ draft: '给 DeepSeek 写提示词：请排查登录认证模块在高并发刷新令牌时出现的偶发 401 报错，核对直接调用方后做最小局部修改并补回归单测。', targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
   })
   assert.match(zhWithGuardrail.system, /目标模型是 DeepSeek-V4\.1-Flash/)
@@ -500,7 +508,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and full
 
   // 3. light + preserveFormat: false (must NOT contradict itself with "actively reorganize")
   const lightAdapt = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    req: makeReq({ draft: '请把登录、注册、找回密码三个模块的表单校验、错误提示文案、超时重试与断网状态恢复统一整理清楚，不要改动已有后端接口签名或现有单测，最后给出可运行的回归验证命令与结果。', targetModel: 'Gemini Neon 高, Antigravity' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'light', preserveFormat: false }
   })
   assert.match(lightAdapt.system, /Format adaptation \(light\):/)
@@ -509,7 +517,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and full
 
   // 4. balanced + preserveFormat: false (keeps short drafts compact while allowing complex restructuring)
   const balancedAdapt = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    req: makeReq({ draft: '请把登录、注册、找回密码三个模块的表单校验、错误提示文案、超时重试与断网状态恢复统一整理清楚，不要改动已有后端接口签名或现有单测，最后给出可运行的回归验证命令与结果。', targetModel: 'Gemini Neon 高, Antigravity' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'balanced', preserveFormat: false }
   })
   assert.match(balancedAdapt.system, /Format adaptation \(balanced\):/)
@@ -518,7 +526,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and full
 
   // 5. structured + preserveFormat: true (inline clarification without forcing new headings)
   const structuredPreserve = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    req: makeReq({ draft: '请把登录、注册、找回密码三个模块的表单校验、错误提示文案、超时重试与断网状态恢复统一整理清楚，不要改动已有后端接口签名或现有单测，最后给出可运行的回归验证命令与结果。', targetModel: 'Gemini Neon 高, Antigravity' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'structured', preserveFormat: true }
   })
   assert.match(structuredPreserve.system, /clarify goal, constraints, and verification inline/)
@@ -527,7 +535,7 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and full
 
   // 6. structured + preserveFormat: false (strongest model-specific layout reorganization)
   const structuredAdapt = buildEnhancementMessages({
-    req: makeReq({ draft: '修一下认证模块', targetModel: 'Gemini Neon 高, Antigravity' }),
+    req: makeReq({ draft: '请把登录、注册、找回密码三个模块的表单校验、错误提示文案、超时重试与断网状态恢复统一整理清楚，不要改动已有后端接口签名或现有单测，最后给出可运行的回归验证命令与结果。', targetModel: 'Gemini Neon 高, Antigravity' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, rewriteIntensity: 'structured', preserveFormat: false, appendModelConstraints: true }
   })
   assert.doesNotMatch(structuredAdapt.system, /Precedence:/)
@@ -544,9 +552,9 @@ test('v3 style_rules vs guardrail_rules separation, language selection, and full
   assert.doesNotMatch(zhWithoutGuardrail.system, /mentally simulating the whole project/)
   assert.match(zhWithoutGuardrail.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
 
-  // Pure English draft selects English style_rules and guardrail_rules (no Chinese style/guardrail rules).
+  // Pure English explicit prompt request keeps English style_rules and guardrail_rules.
   const enWithGuardrail = buildEnhancementMessages({
-    req: makeReq({ draft: 'Fix the login race condition in src/auth.ts', targetModel: 'DeepSeek V4.1 Flash, Codex' }),
+    req: makeReq({ draft: 'Write a prompt for DeepSeek to fix the login race condition in src/auth.ts while verifying callers and keeping existing tests intact.', targetModel: 'DeepSeek V4.1 Flash, Codex' }),
     settings: { ...DEFAULT_SETTINGS, profilesPath: missingPath, appendModelConstraints: true }
   })
   assert.match(enWithGuardrail.system, /Target model: DeepSeek-V4\.1-Flash/)
@@ -662,4 +670,96 @@ test('enhanceDraft enforces overall timeout deadline across retries', async () =
   })
   assert.equal(result.status, 'error')
   if (result.status === 'error') assert.equal(result.code, 'timeout')
+})
+
+test('short clear bypass, already-structured idempotency, host guardrail dedup, and magpie default primary', () => {
+  assert.deepEqual(DEFAULT_SETTINGS.primary, { sourceId: 'magpie', model: 'auto/kimi-k3.2-flash' })
+
+  const bundle = {
+    os: 'Windows',
+    projectName: 'demo',
+    gitBranch: 'main',
+    techStack: ['Node.js'],
+    topEntries: ['src/'],
+    changedFiles: ['M src/a.ts'],
+    projectRules: [{ name: 'AGENTS.md', content: 'Rule' }],
+    globalRules: [{ name: '~/.gemini/GEMINI.md', content: 'Global' }]
+  }
+
+  // 1. Short clear single sentence skips ambient context and runtime guardrail injection.
+  const shortMsg = buildEnhancementMessages({
+    req: makeReq({ draft: '把 src/prompt.ts 第 20 行常量改成 120', targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, globalRules: true, appendModelConstraints: true },
+    contextBundle: bundle
+  })
+  assert.match(shortMsg.system, /Short clear draft mode:/)
+  assert.match(shortMsg.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
+  assert.equal(shortMsg.payload.workspace_context, undefined)
+  assert.equal(shortMsg.payload.project_rules, undefined)
+  assert.equal(shortMsg.payload.user_global_rules, undefined)
+
+  // 2. Already-structured prompt engages idempotent mode and skips ambient context.
+  const structuredDraft = '## 目标\n修复登录超时\n## 约束\n不改接口签名，保留单测'
+  const structuredMsg = buildEnhancementMessages({
+    req: makeReq({ draft: structuredDraft, targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, rewriteIntensity: 'structured', preserveFormat: false, appendModelConstraints: true },
+    contextBundle: bundle
+  })
+  assert.match(structuredMsg.system, /Idempotent structured mode:/)
+  assert.match(structuredMsg.system, /<= 1\.15x/)
+  assert.equal(structuredMsg.payload.workspace_context, undefined)
+
+  // 3. Long draft for detected Codex host omits duplicate runtime guardrail (model_profile_hook.py covers Codex),
+  //    while Antigravity honors the user's appendModelConstraints setting.
+  const longHostDraft = '请把登录、注册、找回密码三个模块的表单校验、错误提示文案、超时重试与断网状态恢复统一整理清楚，不要改动已有后端接口签名或现有单测，最后给出可运行的回归验证命令与结果。'
+  const codexHostMsg = buildEnhancementMessages({
+    req: makeReq({ draft: longHostDraft, targetModel: 'DeepSeek V4.1 Flash 高, Codex' }),
+    settings: { ...DEFAULT_SETTINGS, appendModelConstraints: true },
+    contextBundle: bundle
+  })
+  assert.match(codexHostMsg.system, /目标模型是 DeepSeek-V4\.1-Flash/)
+  assert.doesNotMatch(codexHostMsg.system, /不在脑内预演全项目/)
+  assert.ok(codexHostMsg.payload.workspace_context?.includes('Project: demo'))
+
+  const agyHostOnMsg = buildEnhancementMessages({
+    req: makeReq({ draft: longHostDraft, targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, appendModelConstraints: true },
+    contextBundle: bundle
+  })
+  assert.match(agyHostOnMsg.system, /explicitly weave Gemini 4 Neon's specific execution guardrails/)
+  const agyHostOffMsg = buildEnhancementMessages({
+    req: makeReq({ draft: longHostDraft, targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, appendModelConstraints: false },
+    contextBundle: bundle
+  })
+  assert.match(agyHostOffMsg.system, /Do NOT append extra model-specific behavioral guardrail sentences/)
+
+  // 4. Referential short draft keeps recent_conversation and skips Short clear draft mode.
+  const refTurns = [{ role: 'user' as const, text: '先修登录超时重试逻辑' }]
+  const refShortMsg = buildEnhancementMessages({
+    req: makeReq({ draft: '继续改', turns: refTurns, targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true, appendModelConstraints: true },
+    contextBundle: bundle
+  })
+  assert.doesNotMatch(refShortMsg.system, /Short clear draft mode:/)
+  assert.ok(refShortMsg.payload.recent_conversation?.includes('先修登录超时重试逻辑'))
+
+  // Self-contained short draft with history=true still keeps in-memory recent_conversation if present.
+  const selfShortHistMsg = buildEnhancementMessages({
+    req: makeReq({ draft: '把 src/prompt.ts 第 20 行常量改成 120', turns: refTurns, targetModel: 'Gemini Neon 高, Antigravity' }),
+    settings: { ...DEFAULT_SETTINGS, projectContext: true, history: true },
+    contextBundle: bundle
+  })
+  assert.match(selfShortHistMsg.system, /Short clear draft mode:/)
+  assert.equal(selfShortHistMsg.payload.workspace_context, undefined)
+  assert.ok(selfShortHistMsg.payload.recent_conversation?.includes('先修登录超时重试逻辑'))
+
+  // 5. Built-in profiles include synced aliases from profiles.json.
+  const missingPath = join(tmpdir(), 'nonexistent-model-profiles-aliases.json')
+  const builtinProfiles = loadModelProfiles(missingPath, true)
+  assert.equal(matchTargetModelProfile('cc-deepseek', '修接口', builtinProfiles)?.id, 'deepseek-v4.1-flash')
+  assert.equal(matchTargetModelProfile('DeepSeek + Kimi 高, Codex', '修接口', builtinProfiles)?.id, 'deepseek-v4.1-flash')
+  assert.equal(matchTargetModelProfile('flash-text', '总结这段文字', builtinProfiles)?.id, 'kimi-k3.2-flash')
+  assert.equal(matchTargetModelProfile('flash 文本快处理', '总结这段文字', builtinProfiles)?.id, 'kimi-k3.2-flash')
+  assert.equal(matchTargetModelProfile('kmodel_latest', '规划重构', builtinProfiles)?.id, 'kimi-k3.1-pro')
 })

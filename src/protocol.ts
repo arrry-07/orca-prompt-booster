@@ -56,7 +56,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  primary: { sourceId: 'claude', model: 'haiku' },
+  primary: { sourceId: 'magpie', model: 'auto/kimi-k3.2-flash' },
   fallback: null,
   effort: '',
   projectContext: true,

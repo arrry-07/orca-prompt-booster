@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ModelMatchInfo, ModelProfilesSnapshot } from './protocol.ts'
 
-export const SYNCED_PROFILES_UPDATED = '2026-12-27'
+export const SYNCED_PROFILES_UPDATED = '2026-12-28'
 
 const MAX_PROFILES_FILE_BYTES = 256 * 1024
 const MAX_PROFILES = 64
@@ -47,7 +47,7 @@ export const DEFAULT_PROFILES_PATH = join(
 )
 
 /**
- * Built-in baseline profiles synced verbatim with `model-prompt-profiles` (v3 · 9 concrete models, 2026-12-27).
+ * Built-in baseline profiles synced verbatim with `model-prompt-profiles` (v3 · 9 concrete models, 2026-12-28).
  * Used automatically when no external `profiles.json` SSOT file is present on disk.
  */
 export const BUILTIN_MODEL_PROFILES_DATA = [
@@ -57,7 +57,9 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
     doc: 'references/deepseek.md',
     match_patterns: [
       'deepseek[-_\\s]*v?4[._-]1[-_\\s]*flash(?:[-_\\s]*(?:1214|1017|sg))?',
-      'deepseek[-_\\s]*flash'
+      'deepseek[-_\\s]*flash',
+      'cc-deepseek',
+      'deepseek\\s*\\+\\s*kimi'
     ],
     explicit_draft_patterns: [
       '(?:给|发给|面向|适配|针对|(?<![调使通采利引复启禁])用)\\s*(?:deepseek[-_\\s]*v?4[._-]1[-_\\s]*flash(?:[-_\\s]*(?:1214|1017|sg))?|deepseek[-_\\s]*flash|deepseek(?![-_\\s]*(?:r\\d|v[123](?:\\.\\d)?|v4(?![._-]1[-_\\s]*flash)|coder|chat|reasoner|math)))(?:$|[\\s，,。：:；;!?！？)）\\]])',
@@ -152,7 +154,9 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
     label: 'Kimi-K3.2-Flash',
     doc: 'references/kimi.md',
     match_patterns: [
-      'kimi[-_\\s]*k?3[._-]2[-_\\s]*flash'
+      'kimi[-_\\s]*k?3[._-]2[-_\\s]*flash',
+      'flash-text',
+      'flash\\s*文本快处理'
     ],
     explicit_draft_patterns: [
       '(?:给|发给|面向|适配|针对|(?<![调使通采利引复启禁])用)\\s*(?:kimi[-_\\s]*k?3[._-]2[-_\\s]*flash|k3[._-]2[-_\\s]*flash)(?:$|[\\s，,。：:；;!?！？)）\\]])',
@@ -181,7 +185,8 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
     label: 'Kimi-K3.1-Pro',
     doc: 'references/kimi.md',
     match_patterns: [
-      'kimi[-_\\s]*k?3[._-]1[-_\\s]*pro'
+      'kimi[-_\\s]*k?3[._-]1[-_\\s]*pro',
+      'kmodel_latest'
     ],
     explicit_draft_patterns: [
       '(?:给|发给|面向|适配|针对|(?<![调使通采利引复启禁])用)\\s*(?:kimi[-_\\s]*k?3[._-]1[-_\\s]*pro|k3[._-]1[-_\\s]*pro|kimi[-_\\s]*pro)(?:$|[\\s，,。：:；;!?！？)）\\]])',
@@ -241,7 +246,8 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
     match_patterns: [
       'gemini[-_\\s]*4(?:\\.0)?[-_\\s]*neon',
       'gemini[-_\\s]*neon',
-      '\\b4(?:\\.0)?[-_\\s]*neon\\b'
+      '\\b4(?:\\.0)?[-_\\s]*neon\\b',
+      'orchestrator[-_\\s]*\\(?neon\\)?'
     ],
     explicit_draft_patterns: [
       '(?:给|发给|面向|适配|针对|(?<![调使通采利引复启禁])用)\\s*(?:gemini[-_\\s]*4(?:\\.0)?[-_\\s]*neon|gemini[-_\\s]*neon|4(?:\\.0)?[-_\\s]*neon)(?:$|[\\s，,。：:；;!?！？)）\\]])',
@@ -306,7 +312,8 @@ export const BUILTIN_MODEL_PROFILES_DATA = [
     match_patterns: [
       'gemini[-_\\s]*4(?:\\.0)?[-_\\s]*carbon',
       'gemini[-_\\s]*carbon',
-      '\\b4(?:\\.0)?[-_\\s]*carbon\\b'
+      '\\b4(?:\\.0)?[-_\\s]*carbon\\b',
+      'orchestrator[-_\\s]*\\(?carbon\\)?'
     ],
     explicit_draft_patterns: [
       '(?:给|发给|面向|适配|针对|(?<![调使通采利引复启禁])用)\\s*(?:gemini[-_\\s]*4(?:\\.0)?[-_\\s]*carbon|gemini[-_\\s]*carbon|4(?:\\.0)?[-_\\s]*carbon)(?:$|[\\s，,。：:；;!?！？)）\\]])',
@@ -430,10 +437,29 @@ function normalizeProfiles(raw: unknown): CompiledProfile[] {
 
 const BUILTIN_COMPILED: readonly CompiledProfile[] = normalizeProfiles({ profiles: BUILTIN_MODEL_PROFILES_DATA })
 
+export function resolveDefaultProfilesPath(): string {
+  try {
+    if (statSync(DEFAULT_PROFILES_PATH).isFile()) return DEFAULT_PROFILES_PATH
+  } catch {
+    // Sandboxed test runners may redirect HOME; fall back to the real Windows user profile path.
+  }
+  const user = process.env.USERNAME || ''
+  if (user && /^[A-Za-z0-9._ -]+$/.test(user)) {
+    const drive = (process.env.SystemDrive || 'C:').replace(/[\\/]+$/, '')
+    const candidate = join(`${drive}\\`, 'Users', user, '.config', 'magpie', 'library', 'prompt-templates', 'model-profiles', 'profiles.json')
+    try {
+      if (statSync(candidate).isFile()) return candidate
+    } catch {
+      // Leave default fallback to caller.
+    }
+  }
+  return DEFAULT_PROFILES_PATH
+}
+
 export function resolveProfilesPath(customPath?: string): string {
   const custom = typeof customPath === 'string' ? customPath.trim() : ''
   if (custom) return custom
-  return process.env.MODEL_PROMPT_PROFILES || process.env.MAGPIE_MODEL_PROFILES || DEFAULT_PROFILES_PATH
+  return process.env.MODEL_PROMPT_PROFILES || process.env.MAGPIE_MODEL_PROFILES || resolveDefaultProfilesPath()
 }
 
 function loadCatalog(customPath?: string, forceReload = false): {

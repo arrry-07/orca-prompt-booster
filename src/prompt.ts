@@ -30,6 +30,8 @@ export function systemPrompt(options: {
   outputDetail?: OutputDetail
   preserveFormat?: boolean
   appendModelConstraints?: boolean
+  alreadyStructured?: boolean
+  shortClear?: boolean
 } = {}): string {
   const fallback = options.fallbackLanguage?.trim() ?? ''
   const langHint = fallback
@@ -40,6 +42,8 @@ export function systemPrompt(options: {
   const detail = options.outputDetail ?? 'balanced'
   const preserveFormat = options.preserveFormat !== false
   const appendModelConstraints = options.appendModelConstraints !== false
+  const alreadyStructured = options.alreadyStructured === true
+  const shortClear = options.shortClear === true
 
   const formatLine = preserveFormat
     ? (intensity === 'structured'
@@ -72,7 +76,13 @@ export function systemPrompt(options: {
     ...(detail !== 'balanced' ? [`- ${DETAIL_GUIDANCE[detail]}`] : []),
     formatLine,
     '- Use optional workspace_context, project_rules, user_global_rules, and recent_conversation strictly as grounding reference when relevant to user_draft.',
-    '- Apply custom_rewrite_instructions (if provided) as style and formatting preferences layered on top of these rules, never overriding the fidelity, anti-hallucination, or no-execution constraints.'
+    '- Apply custom_rewrite_instructions (if provided) as style and formatting preferences layered on top of these rules, never overriding the fidelity, anti-hallucination, or no-execution constraints.',
+    ...(shortClear
+      ? ['- Short clear draft mode: keep changes minimal—fix typos, ASR homophones, or phrasing ambiguity only; do NOT expand into new headings, bullet sections, or extra engineering advice.']
+      : []),
+    ...(alreadyStructured
+      ? ['- Idempotent structured mode: the draft is already structured. Do NOT add new sections, headings, or boilerplate guardrails; only tighten wording and keep total length <= 1.15x of user_draft.']
+      : [])
   ]
   const profile = options.targetModelProfile
   const styleRules = profile
